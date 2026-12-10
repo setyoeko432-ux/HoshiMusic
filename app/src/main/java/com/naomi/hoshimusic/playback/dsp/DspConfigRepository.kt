@@ -53,7 +53,8 @@ class DspConfigRepository(
         val activePeqId = values[11] as String
         @Suppress("UNCHECKED_CAST")
         val peqProfiles = values[12] as List<PeqProfile>
-        val preview = values[13] as PeqProfile?
+        val previewPeq = values[13] as DspPreviewBridge.PreviewPeq?
+        val preview = previewPeq?.takeIf { it.sourceProfileId == activePeqId }?.profile
         val previewParams = values[14] as DspPreviewBridge.PreviewParams?
 
         // [DEFECT 1] Aturan "jembatan hanya dipercaya kalau masih milik preset
@@ -73,16 +74,17 @@ class DspConfigRepository(
             else -> btActive
         }
 
+        val effectivePeqEnabled = if (preview != null) true else peqEnabled
         val peqProfile = preview ?: peqProfiles.firstOrNull { it.id == activePeqId }
         val bands = peqProfile?.bands ?: emptyList()
-        val totalPreampDb = manualPreampDb + (peqProfile?.preamp ?: 0f)
+        val totalPreampDb = manualPreampDb + if (effectivePeqEnabled) (peqProfile?.preamp ?: 0f) else 0f
         val linearPreamp = 10.0.pow(totalPreampDb.toDouble() / 20.0).toFloat()
 
         @OptIn(androidx.media3.common.util.UnstableApi::class)
         DspRuntimeConfig(
             enabled = enabled,
             adaptiveDspEnabled = enabled,
-            peqEnabled = if (preview != null) true else peqEnabled,
+            peqEnabled = effectivePeqEnabled,
             params = params,
             btClarityEnabled = effectiveBtClarity,
             ambienceEnabled = ambience,

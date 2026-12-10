@@ -16,7 +16,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.naomi.hoshimusic.playback.route.BtClarityPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,6 +68,7 @@ class BluetoothClarityMonitor(
         appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    @Volatile
     private var registered = false
     private var a2dpProxy: BluetoothA2dp? = null
     private var btAdapter: BluetoothAdapter? =
@@ -100,7 +100,10 @@ class BluetoothClarityMonitor(
     }
 
     /** Dipanggil ulang saat izin BLUETOOTH_CONNECT baru saja diberikan. */
-    fun refresh() = evaluate()
+    fun refresh() {
+        if (!registered) return
+        evaluate()
+    }
 
     // ====== Deteksi ======
 
@@ -112,6 +115,10 @@ class BluetoothClarityMonitor(
     private val profileListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             if (profile == BluetoothProfile.A2DP) {
+                if (!registered) {
+                    runCatching { btAdapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
+                    return
+                }
                 a2dpProxy = proxy as? BluetoothA2dp
                 evaluate()
             }
@@ -126,27 +133,29 @@ class BluetoothClarityMonitor(
     }
 
     private fun evaluate() {
+        if (!registered) return
         runCatching {
             val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             val btSinks = outputs.filter {
                 it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                        it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
-                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET))
             }
-            
-            Log.i(TAG, "[BTGuard] evaluate: btA2dpSinks=${btSinks.size} perm=${hasBtPermission()} proxy=${a2dpProxy != null}")
+
+            Log.i(TAG, "[BTGuard] evaluate: btSinks=${btSinks.size} perm=${hasBtPermission()} proxy=${a2dpProxy != null}")
             BtClarityBridge.updatePresence(btSinks.isNotEmpty())
-            
+
             // Periksa apakah output aktif sebenarnya adalah Bluetooth
-            // (Sederhananya: jika ada BT sink dan tidak ada USB yang lebih diprioritaskan oleh sistem)
-            val isUsbActive = outputs.any { it.type in setOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET) }
+            // (Jika ada USB DAC atau wired headset/headphone, sistem memprioritaskan jalur kabel)
+            val isWiredOrUsbActive = outputs.any { it.type in WIRED_OR_USB_TYPES }
             val sink = btSinks.firstOrNull()
-            
-            if (sink == null || isUsbActive) {
+
+            if (sink == null || isWiredOrUsbActive) {
                 emit(false)
                 return
             }
-            
+
             val name = runCatching { sink.productName?.toString() }.getOrNull().orEmpty()
             Log.i(TAG, "[BTGuard] sink: name='$name'")
 
@@ -162,8 +171,8 @@ class BluetoothClarityMonitor(
 
     private fun hasBtPermission(): Boolean =
         Build.VERSION.SDK_INT < 31 ||
-                ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_CONNECT) ==
-                PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
 
     /**
      * true => terklasifikasi speaker; false => headphone/headset/buds.
@@ -228,7 +237,7 @@ class BluetoothClarityMonitor(
                 null
             }
         } else null
-        
+
         val device = devices?.let { pickDevice(it, sink) }
             ?: return true // tanpa device/izin -> anggap unknown -> guard tetap aman
 
@@ -236,10 +245,10 @@ class BluetoothClarityMonitor(
         val codecType = try {
             val getStatus = BluetoothA2dp::class.java.getMethod("getCodecStatus", BluetoothDevice::class.java)
             val status = getStatus.invoke(a2dpProxy, device)
-            
+
             val getConfig = status?.javaClass?.getMethod("getCodecConfig")
             val config = getConfig?.invoke(status)
-            
+
             val getType = config?.javaClass?.getMethod("getCodecType")
             (getType?.invoke(config) as? Number)?.toInt()
         } catch (e: Exception) {
@@ -254,7 +263,7 @@ class BluetoothClarityMonitor(
 
         Log.i(TAG, "[BTGuard] codecType=$codecType (sbcConst=$SBC_CONST)")
 
-        val sbcConst = SBC_CONST ?: return true 
+        val sbcConst = SBC_CONST ?: return true
         return codecType == sbcConst || codecType == SBC_HDR_CONST
     }
 
@@ -277,6 +286,16 @@ class BluetoothClarityMonitor(
 
     private companion object {
         const val TAG = "HoshiDsp"
+
+        val WIRED_OR_USB_TYPES = setOf(
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_ACCESSORY,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_LINE_ANALOG,
+            AudioDeviceInfo.TYPE_LINE_DIGITAL,
+        )
 
         // Konstanta codec dibaca reflektif agar aman dikompilasi di semua SDK level.
         val SBC_CONST: Int? = runCatching {

@@ -45,6 +45,7 @@ class UserPreferences(context: Context) {
     val translationMode: Flow<Boolean> = appearance.translationMode
     val autoSkipIntroOutro: Flow<Boolean> = playback.autoSkipIntroOutro
     val landscapeDualPaneEnabled: Flow<Boolean> = appearance.landscapeDualPaneEnabled
+    val lowDeviceFeatureEnabled: Flow<Boolean> = appearance.lowDeviceFeatureEnabled
     
     val mediaIdMigrationDone: Flow<Boolean> = library.mediaIdMigrationDone
     val mediaIdMigrationVersion: Flow<Int> = library.mediaIdMigrationVersion
@@ -87,8 +88,11 @@ class UserPreferences(context: Context) {
     suspend fun setAppTheme(theme: Int) = appearance.setAppTheme(theme)
     suspend fun setRomanizationEnabled(enabled: Boolean) = appearance.setRomanizationEnabled(enabled)
     suspend fun setTranslationMode(enabled: Boolean) = appearance.setTranslationMode(enabled)
+    suspend fun setLyricDisplayModes(romanizationEnabled: Boolean, translationMode: Boolean) =
+        appearance.setLyricDisplayModes(romanizationEnabled, translationMode)
     suspend fun setAutoSkipIntroOutro(enabled: Boolean) = playback.setAutoSkipIntroOutro(enabled)
     suspend fun setLandscapeDualPaneEnabled(enabled: Boolean) = appearance.setLandscapeDualPaneEnabled(enabled)
+    suspend fun setLowDeviceFeatureEnabled(enabled: Boolean) = appearance.setLowDeviceFeatureEnabled(enabled)
 
     suspend fun setFilterShortTracks(enabled: Boolean) = library.setFilterShortTracks(enabled)
     suspend fun setAiTaggingEnabled(enabled: Boolean) = library.setAiTaggingEnabled(enabled)
@@ -113,6 +117,8 @@ class UserPreferences(context: Context) {
     suspend fun createPlaylist(name: String, songIds: List<String> = emptyList()) = musicData.createPlaylist(name, songIds)
     suspend fun deletePlaylist(playlistId: String) = musicData.deletePlaylist(playlistId)
     suspend fun addSongToPlaylist(playlistId: String, songId: String) = musicData.addSongToPlaylist(playlistId, songId)
+    suspend fun addSongsToPlaylist(playlistId: String, songIds: List<String>) = musicData.addSongsToPlaylist(playlistId, songIds)
+    suspend fun renamePlaylist(playlistId: String, newName: String) = musicData.renamePlaylist(playlistId, newName)
     suspend fun removeSongFromPlaylist(playlistId: String, songId: String) = musicData.removeSongFromPlaylist(playlistId, songId)
     suspend fun saveNamedQueue(name: String, songIds: List<String>) = musicData.saveNamedQueue(name, songIds)
     suspend fun deleteSavedQueue(queueId: String) = musicData.deleteSavedQueue(queueId)

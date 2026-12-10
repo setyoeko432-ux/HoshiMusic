@@ -28,10 +28,14 @@ data class AudioRouteState(
 
 enum class RouteType { SPEAKER, HEADPHONES, BLUETOOTH, HDMI, USB, WATCH, CAST }
 
-class AudioRouteMonitor(private val context: Context) : AutoCloseable {
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+class AudioRouteMonitor(context: Context) : AutoCloseable {
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var bluetoothA2dp: BluetoothA2dp? = null
-    private val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val bluetoothAdapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
+
+    @Volatile
+    private var closed = false
 
     private val mutableState = MutableStateFlow(resolveRoute())
     val state = mutableState.asStateFlow()
@@ -40,7 +44,11 @@ class AudioRouteMonitor(private val context: Context) : AutoCloseable {
         @SuppressLint("MissingPermission")
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             if (profile == BluetoothProfile.A2DP) {
-                bluetoothA2dp = proxy as BluetoothA2dp
+                if (closed) {
+                    runCatching { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
+                    return
+                }
+                bluetoothA2dp = proxy as? BluetoothA2dp
                 refresh()
             }
         }
@@ -59,50 +67,58 @@ class AudioRouteMonitor(private val context: Context) : AutoCloseable {
 
     init {
         audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
-        bluetoothAdapter?.getProfileProxy(context, profileListener, BluetoothProfile.A2DP)
+        bluetoothAdapter?.getProfileProxy(appContext, profileListener, BluetoothProfile.A2DP)
         refresh()
     }
 
     private fun refresh() {
+        if (closed) return
         mutableState.value = resolveRoute()
     }
 
     private fun resolveRoute(): AudioRouteState {
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        
+
         val preferred = outputs.firstOrNull { it.type in USB_TYPES }
             ?: outputs.firstOrNull { it.type in WIRED_TYPES }
             ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+            ?: outputs.firstOrNull { isBleAudioType(it.type) }
             ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
             ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_HDMI }
             ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-        
+
         if (preferred == null) return AudioRouteState()
-        
+
         val product = preferred.productName?.toString()?.trim().orEmpty()
-        
-        return when (preferred.type) {
-            in USB_TYPES -> {
+
+        return when {
+            preferred.type in USB_TYPES -> {
                 val deviceName = product.ifBlank { "External USB Device" }
                 val (rate, bit) = resolveActualCapability(preferred, 192000, 24)
                 val cap = OutputSinkCapability(deviceName, "USB DAC", rate, bit, false)
                 AudioRouteState(deviceName, "High-Fidelity USB Audio", RouteType.USB, isUsb = true, isExternal = true, cap)
             }
-            in WIRED_TYPES -> {
+            preferred.type in WIRED_TYPES -> {
                 val deviceName = product.ifBlank { "Wired Headphones" }
                 val (rate, bit) = resolveActualCapability(preferred, 192000, 24)
                 val cap = OutputSinkCapability(deviceName, "Analog", rate, bit, false)
                 AudioRouteState(deviceName, "Analog High-Res Output", RouteType.HEADPHONES, isExternal = true, sinkCapability = cap)
             }
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> {
+            preferred.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || preferred.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> {
                 val deviceName = product.ifBlank { getBluetoothDeviceName("Bluetooth Audio") }
                 val codec = getBluetoothCodecInfo()
                 val cap = evaluateBluetoothCapability(deviceName, codec)
-                val desc = if (preferred.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) "Wireless Call Profile (SCO)" 
+                val desc = if (preferred.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) "Wireless Call Profile (SCO)"
                            else "Wireless Music Profile ($codec)"
                 AudioRouteState(deviceName, desc, RouteType.BLUETOOTH, isExternal = true, sinkCapability = cap)
             }
-            AudioDeviceInfo.TYPE_HDMI -> {
+            isBleAudioType(preferred.type) -> {
+                val deviceName = product.ifBlank { getBluetoothDeviceName("Bluetooth LE Audio") }
+                val (rate, bit) = resolveActualCapability(preferred, 48000, 16)
+                val cap = OutputSinkCapability(deviceName, "LC3/BLE", rate, bit, false)
+                AudioRouteState(deviceName, "Wireless LE Audio", RouteType.BLUETOOTH, isExternal = true, sinkCapability = cap)
+            }
+            preferred.type == AudioDeviceInfo.TYPE_HDMI -> {
                 val deviceName = product.ifBlank { "HDMI Output" }
                 val (rate, bit) = resolveActualCapability(preferred, 192000, 24)
                 val cap = OutputSinkCapability(deviceName, "HDMI", rate, bit, false)
@@ -117,10 +133,15 @@ class AudioRouteMonitor(private val context: Context) : AutoCloseable {
         }
     }
 
+    private fun isBleAudioType(type: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        return type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+    }
+
     private fun hasBluetoothConnectPermission(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         return androidx.core.content.ContextCompat.checkSelfPermission(
-            context, android.Manifest.permission.BLUETOOTH_CONNECT
+            appContext, android.Manifest.permission.BLUETOOTH_CONNECT
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
@@ -142,7 +163,7 @@ class AudioRouteMonitor(private val context: Context) : AutoCloseable {
     ): Pair<Int, Int> {
         val rates = device.sampleRates
         val bestSampleRate = if (rates.isNotEmpty()) rates.maxOrNull() ?: fallbackSampleRate else fallbackSampleRate
-        
+
         val encodings = device.encodings
         val bestBitDepth = when {
             encodings.contains(android.media.AudioFormat.ENCODING_PCM_32BIT) -> 32
@@ -196,11 +217,16 @@ class AudioRouteMonitor(private val context: Context) : AutoCloseable {
     }
 
     override fun close() {
-        audioManager.unregisterAudioDeviceCallback(callback)
-        try {
-            bluetoothAdapter?.closeProfileProxy(BluetoothProfile.A2DP, bluetoothA2dp)
-        } catch (e: SecurityException) {
+        if (closed) return
+        closed = true
+        runCatching { audioManager.unregisterAudioDeviceCallback(callback) }
+        bluetoothA2dp?.let { proxy ->
+            try {
+                bluetoothAdapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy)
+            } catch (_: SecurityException) {
+            }
         }
+        bluetoothA2dp = null
     }
 
     private companion object {

@@ -1,5 +1,6 @@
 package com.naomi.hoshimusic.playback.util
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -43,6 +44,7 @@ object LoudnessAnalyzer {
     const val ABS_GATE_LUFS = -70.0f                // gate absolut
     const val RELATIVE_GATE_LU = 10.0f              // gate relatif: integrated - 10 LU
 
+    @SuppressLint("InlinedApi")
     private fun decodeAndMeasure(
         context: Context,
         uri: Uri,
@@ -74,9 +76,10 @@ object LoudnessAnalyzer {
                 codec.configure(fmt, null, null, 0)
                 codec.start()
 
+                var sampleRate = fmt.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, 44_100)
                 var pcmEncoding = fmt.intOrDefault(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                 var channelCount = fmt.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 2)
-                val stats = LoudnessStats(fmt.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, 44_100))
+                var stats = LoudnessStats(sampleRate, channelCount)
 
                 val info = MediaCodec.BufferInfo()
                 var inputEos = false
@@ -106,7 +109,13 @@ object LoudnessAnalyzer {
                         MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             val outF = codec.outputFormat
                             pcmEncoding = outF.intOrDefault(MediaFormat.KEY_PCM_ENCODING, pcmEncoding)
-                            channelCount = outF.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, channelCount)
+                            val newChannelCount = outF.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, channelCount)
+                            val newSampleRate = outF.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, sampleRate)
+                            if (newSampleRate != sampleRate || newChannelCount != channelCount) {
+                                sampleRate = newSampleRate
+                                channelCount = newChannelCount
+                                stats = LoudnessStats(sampleRate, channelCount)
+                            }
                         }
                         else -> if (outIdx >= 0) {
                             // Phase 3: Early exit for sampled analysis
@@ -118,14 +127,36 @@ object LoudnessAnalyzer {
                             if (outBuf != null && info.size > 0) {
                                 outBuf.position(info.offset)
                                 outBuf.limit(info.offset + info.size)
-                                if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                                    val floats = FloatArray(info.size / 4)
-                                    outBuf.order(ByteOrder.nativeOrder()).asFloatBuffer().get(floats)
-                                    stats.consume(floats, channelCount)
-                                } else {
-                                    val shorts = ShortArray(info.size / 2)
-                                    outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
-                                    stats.consume(shorts, channelCount)
+                                when (pcmEncoding) {
+                                    AudioFormat.ENCODING_PCM_FLOAT -> {
+                                        val floats = FloatArray(info.size / 4)
+                                        outBuf.order(ByteOrder.nativeOrder()).asFloatBuffer().get(floats)
+                                        stats.consume(floats)
+                                    }
+                                    AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
+                                        val sampleCount = info.size / 3
+                                        val floats = FloatArray(sampleCount)
+                                        outBuf.order(ByteOrder.LITTLE_ENDIAN)
+                                        for (i in 0 until sampleCount) {
+                                            val b0 = outBuf.get().toInt() and 0xFF
+                                            val b1 = outBuf.get().toInt() and 0xFF
+                                            val b2 = outBuf.get().toInt() // sign-extended high byte
+                                            val sample24 = (b2 shl 16) or (b1 shl 8) or b0
+                                            floats[i] = sample24 / 8388608f
+                                        }
+                                        stats.consume(floats)
+                                    }
+                                    AudioFormat.ENCODING_PCM_32BIT -> {
+                                        val ints = IntArray(info.size / 4)
+                                        outBuf.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(ints)
+                                        val floats = FloatArray(ints.size) { ints[it] / 2147483648f }
+                                        stats.consume(floats)
+                                    }
+                                    else -> {
+                                        val shorts = ShortArray(info.size / 2)
+                                        outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+                                        stats.consume(shorts)
+                                    }
                                 }
                             }
                             codec.releaseOutputBuffer(outIdx, false)
@@ -153,53 +184,67 @@ object LoudnessAnalyzer {
  * Akumulator energi K-weighted + gating blok 400 ms (hop 100 ms => overlap 75%).
  * Satu instans per lagu; dipanggil dari loop dekode pada thread IO.
  */
-private class LoudnessStats(sampleRate: Int) {
-    private val chainL = KWeightingChain(sampleRate)
-    private val chainR = KWeightingChain(sampleRate)
+private class LoudnessStats(sampleRate: Int, channels: Int) {
+    private val chCount = channels.coerceAtLeast(1)
+    private val chains = Array(chCount) { KWeightingChain(sampleRate) }
 
     // Blok BS.1770: jendela 400 ms, hop 100 ms (4 sub-blok per jendela)
     private val SUB_BLOCK_SAMPLES = (sampleRate * 0.1f).toInt().coerceAtLeast(1) // 100 ms
     private val WINDOW_SUB_BLOCKS = 4                                            // 400 ms total
 
-    private val windowSums = ArrayDeque<Double>() // energi sub-blok dalam jendela aktif
+    private val windowSums = ArrayDeque<Double>() // energi rata-rata sub-blok dalam jendela aktif
     private val blockEnergies = ArrayList<Double>(2048)
     private var subBlockCount = 0
     private var subBlockSum = 0.0
     private var peak = 0.0f
 
-    fun consume(pcm: ShortArray, channels: Int) {
-        val ch = if (channels >= 2) 2 else 1
+    fun consume(pcm: ShortArray) {
+        val ch = chCount
         var i = 0
         while (i + ch <= pcm.size) {
-            // int16 -> float normalisasi penuh-skala
-            push(if (ch == 2) pcm[i] / 32768f else pcm[i] / 32768f, if (ch == 2) pcm[i + 1] / 32768f else pcm[i] / 32768f)
+            var framePeak = 0.0f
+            var frameEnergy = 0.0
+            for (c in 0 until ch) {
+                val s = pcm[i + c] / 32768f
+                val absS = kotlin.math.abs(s)
+                if (absS > framePeak) framePeak = absS
+                val k = chains[c].process(s)
+                frameEnergy += k.toDouble() * k
+            }
+            recordFrame(framePeak, frameEnergy)
             i += ch
         }
     }
 
-    fun consume(pcm: FloatArray, channels: Int) {
-        val ch = if (channels >= 2) 2 else 1
+    fun consume(pcm: FloatArray) {
+        val ch = chCount
         var i = 0
         while (i + ch <= pcm.size) {
-            push(pcm[i], if (ch == 2) pcm[i + 1] else pcm[i])
+            var framePeak = 0.0f
+            var frameEnergy = 0.0
+            for (c in 0 until ch) {
+                val s = pcm[i + c]
+                val absS = kotlin.math.abs(s)
+                if (absS > framePeak) framePeak = absS
+                val k = chains[c].process(s)
+                frameEnergy += k.toDouble() * k
+            }
+            recordFrame(framePeak, frameEnergy)
             i += ch
         }
     }
 
-    private fun push(l: Float, r: Float) {
-        // Sample peak dari sinyal MENTAH (sebelum K-weighting), dBFS nanti dihitung dr linear
-        val absL = kotlin.math.abs(l); val absR = kotlin.math.abs(r)
-        val framePeak = maxOf(absL, absR)
+    private fun recordFrame(framePeak: Float, frameEnergy: Double) {
         if (framePeak > peak) peak = framePeak
-        val kL = chainL.process(l)
-        val kR = chainR.process(r)
-        subBlockSum += (kL.toDouble() * kL + kR.toDouble() * kR)
+        subBlockSum += frameEnergy
         if (++subBlockCount >= SUB_BLOCK_SAMPLES) {
             subBlockCount = 0
-            windowSums.addLast(subBlockSum)
+            windowSums.addLast(subBlockSum / SUB_BLOCK_SAMPLES)
             subBlockSum = 0.0
             if (windowSums.size > WINDOW_SUB_BLOCKS) windowSums.removeFirst()
-            if (windowSums.size == WINDOW_SUB_BLOCKS) blockEnergies.add(windowSums.sum())
+            if (windowSums.size == WINDOW_SUB_BLOCKS) {
+                blockEnergies.add(windowSums.sum() / WINDOW_SUB_BLOCKS)
+            }
         }
     }
 

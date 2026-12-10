@@ -51,12 +51,19 @@ class AudioMetadataReader(private val context: Context) {
         fileSizeBytes: Long? = null,
         durationMsHint: Long? = null
     ): DeepMetadata = coroutineScope {
-        // ---- Source 1: real tags (needs a readable File) --------------------
+        // ---- Source 1 & 2: real tags + Magic Sniffer (needs a readable File) -
         val source = resolveReadableFile(uri, absolutePath)
+        var sniffed: MagicSniffer.SniffResult? = null
         val tags = try {
-            source?.file?.let { TagEngine.read(it) }
+            source?.file?.let { file ->
+                sniffed = MagicSniffer.detect(file)
+                TagEngine.read(file)
+            }
         } finally {
             source?.close()
+        }
+        if (sniffed == null && absolutePath != null) {
+            sniffed = MagicSniffer.detect(File(absolutePath))
         }
 
         // [Issue 4]: Lazy probe chain — skip heavy probes if TagEngine succeeded
@@ -64,30 +71,25 @@ class AudioMetadataReader(private val context: Context) {
                 tags.sampleRate != null && tags.durationMs != null && tags.format != null
         
         val needsFallback = !hasEssentialTechnical
+        val needsExtractor = needsFallback || sniffed?.codec == null
         
-        if (!needsFallback) {
+        if (!needsFallback && !needsExtractor) {
             Log.d(TAG, "TagEngine success; skipping heavy probes for ${uri.lastPathSegment}")
         }
 
-        // ---- Source 2: Magic Sniffer (Content-based) ------------------------
-        // [Issue 4]: Only sniff if format is unknown or potentially misleading
-        val sniffed = if (needsFallback && absolutePath != null) {
-            MagicSniffer.detect(File(absolutePath))
-        } else null
-
         // ---- Source 3 & 4: Codec-level probing (Parallel) -------------------
         // [Issue 4]: Parallelize independent probes when needed
-        val extractorDeferred = if (needsFallback) async { probeMediaExtractor(uri) } else null
+        val extractorDeferred = if (needsExtractor) async { probeMediaExtractor(uri) } else null
         val mmrDeferred = if (needsFallback) async { probeMediaRetriever(uri) } else null
         
         val extractorInfo = extractorDeferred?.await()
         val mmr = mmrDeferred?.await()
 
         // ---- Source 5: WAV deep walk ---------------------------------------
-        val isWavFamily = needsFallback && (mimeType.contains("wav", true) ||
+        val isWavFamily = mimeType.contains("wav", true) ||
                 mimeType.contains("wave", true) || 
                 tags?.format.equals("wav", true) ||
-                sniffed?.container == "WAV")
+                sniffed?.container == "WAV"
 
         val wav = if (isWavFamily) {
             WavHeaderParser.parse { runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() }
@@ -117,6 +119,11 @@ class AudioMetadataReader(private val context: Context) {
             extension = absolutePath?.substringAfterLast('.', "")
         )
 
+        val resolvedDurationMs = MetadataSanitizer.sanitizeDurationMs(extractorInfo?.durationMs)
+            ?: MetadataSanitizer.sanitizeDurationMs(mmr?.durationMs)
+            ?: MetadataSanitizer.sanitizeDurationMs(tags?.durationMs)
+            ?: MetadataSanitizer.sanitizeDurationMs(durationMsHint)
+
         // [D13] True average bitrate vs reported bitrate, with tolerance.
         val bitrate = resolveBitrateBps(
             reportedHeaderBps = tags?.bitrateBps,
@@ -124,13 +131,11 @@ class AudioMetadataReader(private val context: Context) {
                 extractorInfo?.bitrate ?: mmr?.bitrateBps
             ),
             fileSizeBytes = fileSizeBytes,
-            durationMs = MetadataSanitizer.sanitizeDurationMs(
-                durationMsHint ?: extractorInfo?.durationMs ?: mmr?.durationMs
-            )
+            durationMs = resolvedDurationMs
         )
 
         // [D14] Cross-validate durations; disagreement is diagnostic gold.
-        crossCheckDuration(uri, extractorInfo?.durationMs ?: mmr?.durationMs, durationMsHint)
+        crossCheckDuration(uri, extractorInfo?.durationMs ?: mmr?.durationMs ?: tags?.durationMs, durationMsHint)
 
         // [Issue 6]: Identify lyrics source and availability
         val embeddedLyrics = tags?.lyrics
@@ -152,7 +157,7 @@ class AudioMetadataReader(private val context: Context) {
             artist = tags?.artistPrimary ?: mmr?.artist,
             albumArtist = tags?.albumArtistPrimary ?: mmr?.artist,
             genre = tags?.genrePrimary,
-            durationMs = MetadataSanitizer.sanitizeDurationMs(durationMsHint ?: extractorInfo?.durationMs ?: mmr?.durationMs),
+            durationMs = resolvedDurationMs,
             bitrate = bitrate,
             sampleRate = sampleRate,
             bitDepth = bitDepth,
@@ -189,28 +194,46 @@ class AudioMetadataReader(private val context: Context) {
         mimeType: String,
         extension: String?
     ): AudioFormatInfo {
+        val extractorCodec = extractor?.mime?.let { mime ->
+            when {
+                mime.contains("alac", true) -> "ALAC"
+                mime.contains("mp4a", true) || mime.contains("aac", true) -> "AAC"
+                mime.contains("mpeg", true) -> "MP3"
+                else -> mime.substringAfter("audio/").uppercase().takeIf { it.isNotBlank() }
+            }
+        }
+
+        val tagFmt = tags?.format?.uppercase()
+        val tagCodec = tagFmt?.let { fmt ->
+            when {
+                fmt.contains("ALAC") || fmt.contains("APPLE LOSSLESS") -> "ALAC"
+                fmt.contains("AAC") -> "AAC"
+                else -> null
+            }
+        }
+
         // High confidence: TagEngine + Magic Sniffer agreement
-        if (tags?.status == ScanStatus.SUCCESS && tags.format != null) {
-            val tagFmt = tags.format.uppercase()
-            if (sniffed?.container != null && tagFmt.contains(sniffed.container)) {
-                return AudioFormatInfo(sniffed.container, sniffed.codec ?: tagFmt, DetectionSource.PARSED_HEADER, true)
+        if (tags?.status == ScanStatus.SUCCESS && tagFmt != null && sniffed?.container != null) {
+            val isMp4Container = sniffed.container == "MP4" || sniffed.container == "M4A"
+            if (tagFmt.contains(sniffed.container) || (isMp4Container && tagCodec != null)) {
+                val resolvedCodec = sniffed.codec ?: tagCodec ?: extractorCodec ?: tagFmt
+                return AudioFormatInfo(sniffed.container, resolvedCodec, DetectionSource.PARSED_HEADER, true)
             }
         }
 
         // Mid confidence: Magic Sniffer
         if (sniffed != null) {
-            return AudioFormatInfo(sniffed.container, sniffed.codec, DetectionSource.MAGIC_BYTES, true)
+            return AudioFormatInfo(
+                sniffed.container,
+                sniffed.codec ?: tagCodec ?: extractorCodec,
+                DetectionSource.MAGIC_BYTES,
+                true
+            )
         }
 
         // Low confidence: MediaExtractor Codec MIME
-        if (extractor?.mime != null) {
-            val codec = when {
-                extractor.mime.contains("mp4a", true) -> "AAC"
-                extractor.mime.contains("mpeg", true) -> "MP3"
-                extractor.mime.contains("alac", true) -> "ALAC"
-                else -> extractor.mime.substringAfter("audio/").uppercase()
-            }
-            return AudioFormatInfo(null, codec, DetectionSource.MEDIA_EXTRACTOR, false)
+        if (extractorCodec != null) {
+            return AudioFormatInfo(null, extractorCodec, DetectionSource.MEDIA_EXTRACTOR, false)
         }
 
         // Fallback: Provider MIME or Extension
@@ -254,11 +277,6 @@ class AudioMetadataReader(private val context: Context) {
             if (pfd == null) {
                 tempCopy(uri)?.let { SourceFile(it, isTemp = true) }
             } else {
-                if (pfd.statSize > TEMP_COPY_LIMIT_BYTES) {
-                    Log.w(TAG, "Skip tagging ${uri.lastPathSegment}: too large (${pfd.statSize}B)")
-                    pfd.close()
-                    return null
-                }
                 SourceFile(File("/proc/self/fd/${pfd.fd}"), pfd = pfd)
             }
         } catch (e: Exception) {
@@ -268,19 +286,21 @@ class AudioMetadataReader(private val context: Context) {
     }
 
     private fun tempCopy(uri: Uri): File? {
-        val tmp = File(context.cacheDir, "meta_${System.currentTimeMillis()}")
+        var tmp: File? = null
         var success = false
         try {
+            val file = File.createTempFile("meta_", ".tmp", context.cacheDir)
+            tmp = file
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(tmp).use { output -> 
+                FileOutputStream(file).use { output -> 
                     success = copyLimited(input, output, TEMP_COPY_LIMIT_BYTES)
                 }
             }
-            if (success) return tmp
+            if (success) return file
         } catch (e: Exception) {
             Log.i(TAG, "Failed to create temp copy for $uri: ${e.message}")
         } finally {
-            if (!success) tmp.delete()
+            if (!success) tmp?.delete()
         }
         return null
     }
@@ -395,13 +415,10 @@ class AudioMetadataReader(private val context: Context) {
         fileSizeBytes: Long?,
         durationMs: Long?
     ): Int? {
-        // [A1] Header-level bitrate (JAudiotagger) is most accurate as it
-        // usually ignores non-audio metadata overhead (like large covers).
-        if (reportedHeaderBps != null && reportedHeaderBps > 0) {
-            return MetadataSanitizer.sanitizeBitrateBps(reportedHeaderBps)
-        }
-
-        val reported = reportedContainerBps
+        // [A1] Header-level bitrate (JAudiotagger) is preferred over container bitrate,
+        // but still cross-checked against computed average bitrate for VBR/corrupt headers.
+        val reported = MetadataSanitizer.sanitizeBitrateBps(reportedHeaderBps)
+            ?: reportedContainerBps
 
         val computed = if (fileSizeBytes != null && fileSizeBytes > 0 && durationMs != null && durationMs >= 500) {
             val bps = (fileSizeBytes * 8.0 / (durationMs / 1000.0)).roundToInt()

@@ -14,7 +14,7 @@ object LrcNormalizer {
     )
 
     fun isInstrumental(text: String): Boolean {
-        val clean = text.trim().replace("\uE000", "")
+        val clean = text.trim()
         return clean == INSTRUMENTAL_MARKER ||
                 clean == "♪ • • •" ||
                 clean == "•••" ||

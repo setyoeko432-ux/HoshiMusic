@@ -48,14 +48,19 @@ internal object MetadataSanitizer {
         value?.takeIf { it in DURATION_MS_MIN..DURATION_MS_MAX }
 
     /**
-     * Year parsing tolerant of full dates ("2021-03-05"), parenthesized
-     * forms and other junk around a plausible 4-digit year.
+     * Year parsing tolerant of full dates ("2021-03-05", "20210305"),
+     * parenthesized forms and other junk around a plausible 4-digit year.
      */
     fun parseLeadingYear(raw: String?): Int? {
         val s = raw?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
-        s.toIntOrNull()?.let { return it }
+        if (s.length == 4) s.toIntOrNull()?.let { return it }
+        // Compact YYYYMMDD date (e.g. "20210305")
+        Regex("(?:^|\\D)(\\d{4})(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])(?:\\D|$)")
+            .find(s)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
         // First standalone 4-digit number that looks like a year.
-        return Regex("(?:^|\\D)(\\d{4})(?:\\D|$)").find(s)?.groupValues?.get(1)?.toIntOrNull()
+        Regex("(?:^|\\D)(\\d{4})(?:\\D|$)")
+            .find(s)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        return s.toIntOrNull()
     }
 
     private fun currentYearPlusSlack(): Int =

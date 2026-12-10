@@ -36,8 +36,7 @@ object QualityResolver {
         val codec = song.codec?.uppercase()
         val isLossless = isLosslessMime || (isVerified && losslessCodecs.any { it == codec || it == container })
 
-        // bitDepth is null from MediaStore; if lossless, we can infer 24-bit for badges
-        val bitDepth = song.bitDepth ?: if (isLossless) 24 else 0
+        val bitDepth = song.bitDepth ?: 0
 
         return when {
             // Policy [C3]: Lossless verified AND high resolution (>= 24-bit AND >= 48kHz)
@@ -62,26 +61,29 @@ object QualityResolver {
     }
 
     fun getTechnicalSummary(song: Song): String {
-        return buildString {
-            val level = resolve(song)
-            if (level != AudioQuality.NONE) append("${level.label} • ")
-            
-            song.sampleRate?.let { 
-                val khz = it.toFloat() / 1000f
-                append(if (khz % 1.0f == 0.0f) "%.0f".format(khz) else "%.1f".format(khz))
-                append(" kHz • ")
-            }
+        val parts = mutableListOf<String>()
+        val level = resolve(song)
+        if (level != AudioQuality.NONE) parts.add(level.label)
 
-            song.bitDepth?.let {
-                if (it > 0) append("$it bit • ")
-            }
-            
-            song.bitrate?.let {
-                val kbps = it / 1000
-                append("$kbps kbps • ")
-            }
-            
-            append(song.getCleanFormat())
+        song.sampleRate?.takeIf { it > 0 }?.let {
+            val khz = it.toFloat() / 1000f
+            val formatted = if (khz % 1.0f == 0.0f) "%.0f".format(khz) else "%.1f".format(khz)
+            parts.add("$formatted kHz")
         }
+
+        song.bitDepth?.takeIf { it > 0 }?.let {
+            parts.add("$it bit")
+        }
+
+        song.bitrate?.takeIf { it > 0 }?.let {
+            val kbps = it / 1000
+            if (kbps > 0) parts.add("$kbps kbps")
+        }
+
+        song.getCleanFormat().takeIf { it.isNotBlank() }?.let {
+            parts.add(it)
+        }
+
+        return parts.joinToString(" • ")
     }
 }

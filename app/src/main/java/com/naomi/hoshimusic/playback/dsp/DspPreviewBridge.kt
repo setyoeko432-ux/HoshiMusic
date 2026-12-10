@@ -39,7 +39,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * tanpa state yang harus dibersihkan manual.
  */
 object DspPreviewBridge {
-    private val _previewPeq = MutableStateFlow<PeqProfile?>(null)
+    data class PreviewPeq(
+        val sourceProfileId: String,
+        val profile: PeqProfile
+    )
+
+    private val _previewPeq = MutableStateFlow<PreviewPeq?>(null)
     val previewPeq = _previewPeq.asStateFlow()
 
     /**
@@ -66,8 +71,16 @@ object DspPreviewBridge {
     private val _previewParams = MutableStateFlow<PreviewParams?>(null)
     val previewParams = _previewParams.asStateFlow()
 
+    fun setPreviewPeq(sourceProfileId: String, profile: PeqProfile?) {
+        _previewPeq.value = profile?.let { PreviewPeq(sourceProfileId, it) }
+    }
+
     fun setPreviewPeq(profile: PeqProfile?) {
-        _previewPeq.value = profile
+        _previewPeq.value = profile?.let { PreviewPeq(it.id, it) }
+    }
+
+    fun clearPreviewPeq() {
+        _previewPeq.value = null
     }
 
     /** Dorong parameter hasil resolusi [presetId] supaya langsung berbunyi. */

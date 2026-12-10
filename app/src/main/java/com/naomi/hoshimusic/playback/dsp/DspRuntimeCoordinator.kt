@@ -25,7 +25,8 @@ import kotlinx.coroutines.launch
 @UnstableApi
 class DspRuntimeCoordinator(
     private val scope: CoroutineScope,
-    private val configRepository: DspConfigRepository
+    private val configRepository: DspConfigRepository,
+    private val isPlatformSpatializerActive: () -> Boolean = { false }
 ) {
     private var processor: HoshiDspProcessor? = null
     private var configJob: Job? = null
@@ -56,53 +57,37 @@ class DspRuntimeCoordinator(
 
     private fun applyConfig(config: DspRuntimeConfig) {
         val dsp = processor ?: return
-        
+
         // [Issue 1&5]: Audio Pipeline Order: Raw -> DSP Clean -> EQ Shaping -> Output
         // Pushing configuration atomik to native engine.
-        
-        // 1. EQ Shaping & Filters (Cleaning)
-        val spatialParams = config.params.clone()
-        if (config.spatialAudioEnabled) {
-            val widthAdj = when (config.spatialAudioPreset) {
-                1 -> 1.40f
-                2 -> 0.60f
-                else -> 1.00f
-            }
-            val crossfeedAdj = when (config.spatialAudioPreset) {
-                1 -> 0.30f
-                2 -> 1.20f
-                else -> 1.00f
-            }
-            spatialParams[DspPresets.IDX_WIDTH] = (spatialParams[DspPresets.IDX_WIDTH] * widthAdj).coerceIn(0f, 2.0f)
-            spatialParams[DspPresets.IDX_CROSSFEED] = (spatialParams[DspPresets.IDX_CROSSFEED] * crossfeedAdj).coerceIn(0f, 1.5f)
+
+        // 0. Disable adaptive DSP before setParams() when turning off so
+        // intermediate state does not stay enabled.
+        if (!config.adaptiveDspEnabled) {
+            dsp.setAdaptiveDspEnabled(false)
+            dsp.setEnabled(false)
         }
-        dsp.setParams(spatialParams)
-        
+
+        // 1. EQ Shaping & Filters (Cleaning)
+        // Pass unscaled base params so desiredConfig.params is never mutated;
+        // HoshiDspProcessor applies spatial width/crossfeed scaling dynamically
+        // only when custom crossfeed is active (not when Platform Spatializer handles it).
+        val useCustomCrossfeed = config.spatialAudioEnabled && !isPlatformSpatializerActive()
+        dsp.setSpatialAudio(useCustomCrossfeed, config.spatialAudioPreset)
+        dsp.setParams(config.params)
+
         // 2. Modifiers
         dsp.setBtClarity(config.btClarityEnabled)
         dsp.setAmbience(config.ambienceEnabled)
         dsp.setPreampGain(config.preampLinear)
 
         // 3. Parametric EQ (Connected)
-        //
-        // [DEFECT 2] Nilai kedua dulu di-hardcode `0f`. `applyPeqSnapshot()`
-        // meneruskan preampDb ke native sebagai `targetPreampLinear`, jadi
-        // slider preamp di UI praktis tidak pernah mengubah apa pun.
-        // Sekarang preamp asli diteruskan.
         dsp.applyPeqSnapshot(config.peqEnabled, config.preampDb, config.peqBands)
-        
+
         // 4. Master Enable
         dsp.setAdaptiveDspEnabled(config.adaptiveDspEnabled)
         dsp.setEnabled(config.enabled)
 
-        // [DIAG] Catat preset yang benar-benar aktif beserta parameternya.
-        //
-        // Tanpa baris ini, gejala "semua preset terdengar sama" tidak bisa
-        // dibedakan dari "mesin mati" hanya dari log perangkat. Sekarang
-        // jelas terbaca: preset mana, dan angka apa yang benar-benar dikirim.
-        //
-        // `p0`/INDEX_TRANSIENT dicetak eksplisit karena keduanya tidak pernah
-        // bergerak di output yang membuat bug ini sulit dilacak.
         DiagLog.i(
             "HoshiDsp",
             "applyConfig preset=${config.presetId} " +

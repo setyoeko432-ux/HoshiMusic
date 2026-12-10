@@ -1,7 +1,9 @@
 package com.naomi.hoshimusic.ui
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,17 +31,29 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,8 +63,10 @@ import androidx.compose.ui.unit.sp
 import com.naomi.hoshimusic.data.LocalPlaylist
 import com.naomi.hoshimusic.data.Song
 import com.naomi.hoshimusic.ui.components.RhythmHeroCard
+import com.naomi.hoshimusic.ui.motion.AppMotion
 import com.naomi.hoshimusic.util.formatDuration
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeContent(
     libraryState: LibraryUiState,
@@ -57,30 +75,55 @@ internal fun HomeContent(
     onOpenPlaylist: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onOpenLibrary: (() -> Unit)? = null,
+    bottomContentPadding: Dp = 32.dp,
 ) {
     val songsById = libraryState.songsById
     val recentlyPlayed = libraryState.recentlyPlayed
     val frequentlyPlayed = libraryState.frequentlyPlayed
     val carouselSongs = libraryState.carouselSongs
     val recentlyAdded = libraryState.recentlyAdded
+    var seeAllSection by remember { mutableStateOf<String?>(null) }
+    val allRecentlyAdded = remember(libraryState.songs) {
+        libraryState.songs.sortedByDescending { it.dateAddedMs }
+    }
+    val allRecentlyPlayed = remember(libraryState.songs) {
+        libraryState.songs.filter { it.lastPlayedAtMs > 0L }.sortedByDescending { it.lastPlayedAtMs }
+    }
+    val allFrequentlyPlayed = remember(libraryState.songs) {
+        libraryState.songs.filter { it.playCount > 0 }.sortedByDescending { it.playCount }
+    }
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val carouselPageSize = remember(screenWidthDp) {
+        if (screenWidthDp >= 600) PageSize.Fixed(400.dp) else PageSize.Fill
+    }
+    val pagerState = rememberPagerState(pageCount = { carouselSongs.size })
+    val songCardWidth = when {
+        screenWidthDp >= 600 -> 152.dp
+        screenWidthDp < 360 -> 120.dp
+        else -> 132.dp
+    }
+    val playlistCardWidth = when {
+        screenWidthDp >= 600 -> 176.dp
+        screenWidthDp < 360 -> 144.dp
+        else -> 158.dp
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 32.dp),
+        contentPadding = PaddingValues(bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
-        // 1) HERO CAROUSEL — UNCHANGED
+        // 1) HERO CAROUSEL
         if (carouselSongs.isNotEmpty()) {
-            item {
-                val pagerState = rememberPagerState(pageCount = { carouselSongs.size })
-
+            item(key = "hero_carousel", contentType = "hero_carousel") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalPager(
                         state = pagerState,
+                        pageSize = carouselPageSize,
                         contentPadding = PaddingValues(horizontal = 16.dp),
-                        pageSpacing = 8.dp,
+                        pageSpacing = 12.dp,
                         beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxWidth()
                     ) { page ->
@@ -94,48 +137,30 @@ internal fun HomeContent(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        repeat(carouselSongs.size) { iteration ->
-                            val isCurrent = pagerState.currentPage == iteration
-                            val dotWidth: Dp by animateDpAsState(
-                                targetValue = if (isCurrent) 16.dp else 6.dp,
-                                label = "heroDotWidth"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .padding(horizontal = 4.dp)
-                                    .height(6.dp)
-                                    .width(dotWidth)
-                                    .background(
-                                        color = if (isCurrent) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = CircleShape
-                                    )
-                            )
-                        }
-                    }
+                    HeroCarouselDots(
+                        pageCount = carouselSongs.size,
+                        currentPage = pagerState.currentPage
+                    )
                 }
             }
         }
 
         // 2) BARU DITAMBAHKAN (newest songs by dateAddedMs)
-        item {
+        item(key = "recently_added", contentType = "section_row") {
             HomeSectionHeader(
                 title = "Baru Ditambahkan",
-                onSeeAll = onOpenLibrary
+                count = allRecentlyAdded.size.takeIf { it > 0 },
+                onSeeAll = if (allRecentlyAdded.isNotEmpty()) ({ seeAllSection = "Baru Ditambahkan" }) else null
             ) {
                 if (recentlyAdded.isNotEmpty()) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(recentlyAdded, key = { "ra_${it.id}_${it.stableId}" }) { song ->
+                        items(recentlyAdded, key = { "ra_${it.id}_${it.stableId}" }, contentType = { "song_card" }) { song ->
                             RecentlyPlayedCard(
                                 song = song,
+                                cardWidth = songCardWidth,
                                 onClick = { onPlaySongs(listOf(song), 0) }
                             )
                         }
@@ -147,19 +172,21 @@ internal fun HomeContent(
         }
 
         // 3) RECENTLY PLAYED
-        item {
+        item(key = "recently_played", contentType = "section_row") {
             HomeSectionHeader(
                 title = "Baru Saja Diputar",
-                onSeeAll = onOpenLibrary
+                count = allRecentlyPlayed.size.takeIf { it > 0 },
+                onSeeAll = if (allRecentlyPlayed.isNotEmpty()) ({ seeAllSection = "Baru Saja Diputar" }) else null
             ) {
                 if (recentlyPlayed.isNotEmpty()) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(recentlyPlayed, key = { "rp_${it.id}_${it.stableId}" }) { song ->
+                        items(recentlyPlayed, key = { "rp_${it.id}_${it.stableId}" }, contentType = { "song_card" }) { song ->
                             RecentlyPlayedCard(
                                 song = song,
+                                cardWidth = songCardWidth,
                                 onClick = { onPlaySongs(listOf(song), 0) }
                             )
                         }
@@ -170,24 +197,37 @@ internal fun HomeContent(
             }
         }
 
-        // 4) FREQUENTLY PLAYED
-        item {
+        // 4) FREQUENTLY PLAYED (Opsi A: Quick Picks Horizontal Grid)
+        item(key = "frequently_played", contentType = "section_list") {
             HomeSectionHeader(
                 title = "Sering Diputar",
-                onSeeAll = onOpenLibrary
+                count = allFrequentlyPlayed.size.takeIf { it > 0 },
+                onSeeAll = if (allFrequentlyPlayed.isNotEmpty()) ({ seeAllSection = "Sering Diputar" }) else null,
+                actionLabel = "Lihat semua"
             ) {
                 if (frequentlyPlayed.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    val columns = remember(frequentlyPlayed) { frequentlyPlayed.chunked(3) }
+                    val columnWidth = (screenWidthDp - 56).coerceIn(264, 312).dp
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        frequentlyPlayed.forEach { song ->
-                            FrequentlyPlayedRow(
-                                song = song,
-                                isFavorite = song.stableId in libraryState.favoriteIds,
-                                onClick = { onPlaySongs(listOf(song), 0) },
-                                onToggleFavorite = { onToggleFavorite(song.stableId) }
-                            )
+                        items(columns.size, key = { idx -> "qp_col_$idx" }) { colIndex ->
+                            val colSongs = columns[colIndex]
+                            Column(
+                                modifier = Modifier.width(columnWidth),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                colSongs.forEach { song ->
+                                    val songIndex = frequentlyPlayed.indexOf(song).coerceAtLeast(0)
+                                    FrequentlyPlayedRow(
+                                        song = song,
+                                        isFavorite = song.stableId in libraryState.favoriteIds,
+                                        onClick = { onPlaySongs(frequentlyPlayed, songIndex) },
+                                        onToggleFavorite = { onToggleFavorite(song.stableId) }
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -197,21 +237,26 @@ internal fun HomeContent(
         }
 
         // 5) YOUR PLAYLISTS
-        item {
+        item(key = "your_playlists", contentType = "section_row") {
             HomeSectionHeader(
                 title = "Playlist Kamu",
+                count = libraryState.playlists.size.takeIf { it > 0 },
                 onSeeAll = onOpenLibrary
             ) {
                 if (libraryState.playlists.isNotEmpty()) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(libraryState.playlists, key = { it.id }) { playlist ->
+                        items(libraryState.playlists, key = { it.id }, contentType = { "playlist_card" }) { playlist ->
                             PlaylistCard(
                                 playlist = playlist,
                                 songsById = songsById,
-                                onClick = { onOpenPlaylist(playlist.id) }
+                                cardWidth = playlistCardWidth,
+                                onClick = { onOpenPlaylist(playlist.id) },
+                                onQuickPlay = { resolved ->
+                                    if (resolved.isNotEmpty()) onPlaySongs(resolved, 0)
+                                }
                             )
                         }
                     }
@@ -221,38 +266,274 @@ internal fun HomeContent(
             }
         }
     }
+
+    val sheetSongs = when (seeAllSection) {
+        "Baru Ditambahkan" -> allRecentlyAdded
+        "Baru Saja Diputar" -> allRecentlyPlayed
+        "Sering Diputar" -> allFrequentlyPlayed
+        else -> emptyList()
+    }
+    if (seeAllSection != null && sheetSongs.isNotEmpty()) {
+        HomeSeeAllSheet(
+            title = seeAllSection!!,
+            songs = sheetSongs,
+            showPlayCount = seeAllSection == "Sering Diputar",
+            favoriteIds = libraryState.favoriteIds,
+            onDismiss = { seeAllSection = null },
+            onPlaySongs = onPlaySongs,
+            onToggleFavorite = onToggleFavorite
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeSeeAllSheet(
+    title: String,
+    songs: List<Song>,
+    showPlayCount: Boolean,
+    favoriteIds: Set<String>,
+    onDismiss: () -> Unit,
+    onPlaySongs: (List<Song>, Int) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = { onPlaySongs(songs, 0); onDismiss() },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Putar", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+                FilledTonalButton(
+                    onClick = { onPlaySongs(songs.shuffled(), 0); onDismiss() },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Acak", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(songs.size, key = { idx -> "seeall_${songs[idx].id}_${songs[idx].stableId}" }) { index ->
+                    val song = songs[index]
+                    Surface(
+                        onClick = { onPlaySongs(songs, index); onDismiss() },
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Artwork(song.artworkUri, 46.dp, 12.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = song.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = song.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (showPlayCount) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "${song.playCount}x",
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = formatDuration(song.durationMs),
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                            IconButton(onClick = { onToggleFavorite(song.stableId) }) {
+                                val isFav = song.stableId in favoriteIds
+                                Icon(
+                                    imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "Favorit",
+                                    tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroCarouselDots(
+    pageCount: Int,
+    currentPage: Int,
+) {
+    val isLowDevice = LocalLowDeviceMode.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.outlineVariant
+    val dotProgress = List(pageCount) { index ->
+        val isCurrent = currentPage == index
+        if (isLowDevice) {
+            if (isCurrent) 1f else 0f
+        } else {
+            val animated by animateFloatAsState(
+                targetValue = if (isCurrent) 1f else 0f,
+                animationSpec = tween(durationMillis = AppMotion.DURATION_FADE_LOW),
+                label = "heroDotProgress_$index"
+            )
+            animated
+        }
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+    ) {
+        val dotHeight = 6.dp.toPx()
+        val inactiveWidth = 6.dp.toPx()
+        val activeWidth = 16.dp.toPx()
+        val spacing = 8.dp.toPx()
+        val cornerRadius = dotHeight / 2f
+
+        val widths = FloatArray(pageCount) { i ->
+            inactiveWidth + (activeWidth - inactiveWidth) * dotProgress[i]
+        }
+        val totalWidth = widths.sum() + spacing * (pageCount - 1).coerceAtLeast(0)
+        var x = (size.width - totalWidth) / 2f
+
+        for (i in 0 until pageCount) {
+            val w = widths[i]
+            val isCurrent = currentPage == i
+            drawRoundRect(
+                color = if (isCurrent) primaryColor else inactiveColor,
+                topLeft = Offset(x, 0f),
+                size = Size(w, dotHeight),
+                cornerRadius = CornerRadius(cornerRadius, cornerRadius)
+            )
+            x += w + spacing
+        }
+    }
 }
 
 // ============================================================================
-// SECTION HEADER — bold title (15.sp) + small gray "See all" on the right
+// SECTION HEADER — M3 Expressive bold title + tonal count pill + pill action
 // ============================================================================
 @Composable
 private fun HomeSectionHeader(
     title: String,
+    count: Int? = null,
     onSeeAll: (() -> Unit)?,
+    actionLabel: String = "Lihat semua",
     content: @Composable () -> Unit,
 ) {
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 20.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
+            if (count != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
             if (onSeeAll != null) {
-                Text(
-                    text = "Lihat semua",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.clickable(onClick = onSeeAll)
-                )
+                FilledTonalButton(
+                    onClick = onSeeAll,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Text(
+                        text = "Lihat semua",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -261,40 +542,46 @@ private fun HomeSectionHeader(
 }
 
 // ============================================================================
-// RECENTLY PLAYED CARD — 112.dp cover, 16.dp corner, title + artist
+// RECENTLY PLAYED CARD — 20.dp expressive tonal card, 14.dp cover, title + artist
 // ============================================================================
 @Composable
 private fun RecentlyPlayedCard(
     song: Song,
+    cardWidth: Dp = 132.dp,
     onClick: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .width(112.dp)
-            .clickable(onClick = onClick)
+    val artworkSize = (cardWidth - 20.dp).coerceAtLeast(84.dp)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.width(cardWidth)
     ) {
-        Artwork(song.artworkUri, 112.dp, 16.dp)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = song.title,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = song.artist,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(modifier = Modifier.padding(10.dp)) {
+            Artwork(song.artworkUri, artworkSize, 14.dp)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
 // ============================================================================
-// FREQUENTLY PLAYED ROW — 46.dp artwork, title, artist, heart, duration
+// FREQUENTLY PLAYED ROW — 20.dp tonal card, 48.dp artwork, heart, duration
 // ============================================================================
 @Composable
 private fun FrequentlyPlayedRow(
@@ -305,30 +592,31 @@ private fun FrequentlyPlayedRow(
 ) {
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Artwork(song.artworkUri, 46.dp, 10.dp)
+            Artwork(song.artworkUri, 48.dp, 14.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = song.title,
+                    style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = song.artist,
-                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -336,7 +624,7 @@ private fun FrequentlyPlayedRow(
             }
             IconButton(
                 onClick = onToggleFavorite,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -346,71 +634,98 @@ private fun FrequentlyPlayedRow(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            Text(
-                text = formatDuration(song.durationMs),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, end = 8.dp)
-            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.padding(start = 2.dp, end = 4.dp)
+            ) {
+                Text(
+                    text = "${song.playCount}x",
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }
 
 // ============================================================================
-// PLAYLIST CARD — 150.dp wide, surface + border, 20.dp radius, 84.dp cover
+// PLAYLIST CARD — 20.dp tonal card, surfaceContainerLow + primaryContainer accent
 // ============================================================================
 @Composable
 private fun PlaylistCard(
     playlist: LocalPlaylist,
     songsById: Map<String, Song>,
+    cardWidth: Dp = 158.dp,
     onClick: () -> Unit,
+    onQuickPlay: (List<Song>) -> Unit,
 ) {
-    val firstSongArtwork = remember(playlist, songsById) {
-        playlist.songIds.firstOrNull()?.let { songsById[it]?.artworkUri }
+    val resolvedSongs = remember(playlist.songIds, songsById) {
+        playlist.songIds.mapNotNull(songsById::get)
     }
+    val artworks = remember(resolvedSongs) { resolvedSongs.map { it.artworkUri?.toString() } }
+    val totalDurationMs = remember(resolvedSongs) { resolvedSongs.sumOf { it.durationMs } }
 
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.width(150.dp)
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.width(cardWidth)
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(84.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(14.dp)
-                    ),
+                    .height(116.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (firstSongArtwork != null) {
-                    Artwork(firstSongArtwork, size = 84.dp, cornerRadius = 14.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(36.dp)
-                    )
+                MosaicPlaylistArtwork(
+                    artworks = artworks,
+                    size = cardWidth - 20.dp,
+                    cornerRadius = 16.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (resolvedSongs.isNotEmpty()) {
+                    Surface(
+                        onClick = { onQuickPlay(resolvedSongs) },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Putar ${playlist.name}",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = playlist.name,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.height(2.dp))
             Text(
-                text = "${playlist.songIds.size} lagu",
-                fontSize = 11.sp,
+                text = if (totalDurationMs > 0L) "${resolvedSongs.size} lagu • ${formatDuration(totalDurationMs)}"
+                else "${playlist.songIds.size} lagu",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -420,17 +735,22 @@ private fun PlaylistCard(
 }
 
 // ============================================================================
-// SECTION EMPTY HINT — small gray one-liner when a section has no data yet
+// SECTION EMPTY HINT — tonal pill when a section has no data yet
 // ============================================================================
 @Composable
 private fun HomeSectionEmptyHint(text: String) {
-    Text(
-        text = text,
-        fontSize = 12.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-    )
+            .padding(horizontal = 20.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+        )
+    }
 }
-

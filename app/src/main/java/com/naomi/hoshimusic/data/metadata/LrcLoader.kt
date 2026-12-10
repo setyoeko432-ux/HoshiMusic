@@ -11,22 +11,22 @@ import java.util.Locale
  * [C11][C12] Smart .lrc loading + structured parsing.
  *
  * C11: Real-world .lrc files arrive as UTF-8 (with/without BOM), UTF-16,
- * or legacy ANSI codecs (GB18030/EUC-KR/Shift_JIS/Big5) from Chinese-market
+ * or legacy ANSI codecs (GB18030/EUC-KR/Shift_JIS/Big5/windows-1252) from Chinese-market
  * players. Blind UTF-8 reading produces garbage. We cascade:
- * BOM sniff → strict UTF-8 validation → strict legacy-codec candidates.
+ * BOM sniff → BOM-less UTF-16 sniff → strict UTF-8 validation → scored legacy-codec candidates.
  *
  * C12: The stored form is a NORMALIZED LRC (timestamps canonicalized,
  * lines time-sorted, enhanced word-tags stripped, offset applied) instead
  * of the raw file dump, so consumers get predictable text.
  */
+private val LRC_LOADER_TIMESTAMP = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
+private val LRC_LOADER_ENHANCED_WORD_TAG = Regex("<\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?>")
+private val LRC_LOADER_OFFSET_TAG = Regex("\\[offset:\\s*([+-]?\\d+)\\s*\\]", RegexOption.IGNORE_CASE)
+
 internal object LrcLoader {
 
     /** Refuse to slurp absurd sidecar files (corrupt/misnamed). */
     private const val MAX_BYTES = 5L * 1024 * 1024
-
-    private val TIMESTAMP = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
-    private val ENHANCED_WORD_TAG = Regex("<\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?>")
-    private val OFFSET_TAG = Regex("\\[offset:\\s*([+-]?\\d+)\\s*\\]", RegexOption.IGNORE_CASE)
 
     data class LrcLine(val timeMs: Long, val text: String)
 
@@ -34,6 +34,14 @@ internal object LrcLoader {
     fun loadSmart(file: File): String? = try {
         if (!file.isFile || file.length() <= 0 || file.length() > MAX_BYTES) null
         else file.readBytes().let(::decodeSmart)?.let(::normalize)
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Reads + decodes an .lrc file without stripping enhanced karaoke word tags. */
+    fun loadRaw(file: File): String? = try {
+        if (!file.isFile || file.length() <= 0 || file.length() > MAX_BYTES) null
+        else file.readBytes().let(::decodeSmart)
     } catch (_: Exception) {
         null
     }
@@ -57,15 +65,31 @@ internal object LrcLoader {
                     ?: strictDecode(bytes, 2, Charsets.UTF_16LE)
         }
 
-        // 2. Strict UTF-8 — rejects legacy ANSI bytes outright.
-        strictDecode(bytes, 0, Charsets.UTF_8)?.let { return it.replace("\uFEFF", "") }
-
-        // 3. Legacy candidates, most common first; first clean decode wins.
-        for (cs in legacyCandidates()) {
-            strictDecode(bytes, 0, cs)?.let { return it }
+        // 2. BOM-less UTF-16 detection (must run before UTF-8 since 0x00 + ASCII is valid UTF-8).
+        detectBomlessUtf16(bytes)?.let { utf16Charset ->
+            strictDecode(bytes, 0, utf16Charset)?.let { decoded ->
+                if ('\u0000' !in decoded) return decoded.replace("\uFEFF", "")
+            }
         }
 
-        // 4. Never-fail last resort so a weird sidecar never blocks lyrics.
+        // 3. Strict UTF-8 — rejects legacy ANSI bytes outright.
+        strictDecode(bytes, 0, Charsets.UTF_8)?.let { return it.replace("\uFEFF", "") }
+
+        // 4. Legacy candidates: score all clean decodes so GB18030 doesn't greedily shadow
+        //    Shift_JIS, EUC-KR, Big5, or windows-1252.
+        var bestText: String? = null
+        var bestScore = Int.MIN_VALUE
+        for (cs in legacyCandidates()) {
+            val decoded = strictDecode(bytes, 0, cs) ?: continue
+            val score = scoreLegacyDecode(decoded)
+            if (score > bestScore) {
+                bestScore = score
+                bestText = decoded
+            }
+        }
+        if (bestText != null) return bestText
+
+        // 5. Never-fail last resort so a weird sidecar never blocks lyrics.
         return utf8Lenient(bytes, 0)
     }
 
@@ -75,15 +99,15 @@ internal object LrcLoader {
      * timestamps per line, sorts by time, drops empty/meta lines.
      */
     fun parse(content: String): List<LrcLine> {
-        val offsetMs = OFFSET_TAG.find(content)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val offsetMs = LRC_LOADER_OFFSET_TAG.find(content)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
 
         val lines = mutableListOf<LrcLine>()
         for (rawLine in content.lineSequence()) {
-            val stamps = TIMESTAMP.findAll(rawLine).toList()
+            val stamps = LRC_LOADER_TIMESTAMP.findAll(rawLine).toList()
             if (stamps.isEmpty()) continue
 
             val text = rawLine.substring(stamps.last().range.last + 1)
-                .replace(ENHANCED_WORD_TAG, "")
+                .replace(LRC_LOADER_ENHANCED_WORD_TAG, "")
                 .trim()
             if (text.isEmpty()) continue
 
@@ -121,8 +145,54 @@ internal object LrcLoader {
 
     // ---- internals -------------------------------------------------------
 
+    private fun detectBomlessUtf16(bytes: ByteArray): Charset? {
+        if (bytes.size < 2 || bytes.size % 2 != 0) return null
+        val sampleLen = minOf(bytes.size, 512) and -2
+        if (sampleLen < 2) return null
+
+        var evenZeroes = 0
+        var oddZeroes = 0
+        for (i in 0 until sampleLen step 2) {
+            if (bytes[i] == 0.toByte()) evenZeroes++
+            if (bytes[i + 1] == 0.toByte()) oddZeroes++
+        }
+        val pairs = sampleLen / 2
+        val threshold = (pairs * 0.25).toInt().coerceAtLeast(1)
+        return when {
+            oddZeroes >= threshold && oddZeroes > evenZeroes * 2 -> Charsets.UTF_16LE
+            evenZeroes >= threshold && evenZeroes > oddZeroes * 2 -> Charsets.UTF_16BE
+            else -> null
+        }
+    }
+
+    private fun scoreLegacyDecode(text: String): Int {
+        var score = 0
+        var nonAsciiRun = 0
+        for (ch in text) {
+            val code = ch.code
+            if (code >= 0x80) nonAsciiRun++ else nonAsciiRun = 0
+
+            score += when {
+                code in 0x3040..0x30FF -> 6 // Hiragana & Katakana (Shift_JIS)
+                code in 0xAC00..0xD7AF -> 6 // Hangul Syllables (EUC-KR)
+                code in 0x4E00..0x9FFF -> 3 // Common CJK Unified Ideographs
+                code in 0x3000..0x303F || code in 0xFF01..0xFF5E -> 2 // CJK punctuation / fullwidth
+                code in 0x0020..0x007E -> 1 // Preserved ASCII (penalizes codecs that swallow ASCII trail bytes)
+                code in 0x00C0..0x00FF && Character.isLetter(ch) ->
+                    if (nonAsciiRun >= 2) -1 else 2 // Isolated Latin-1 letters vs CJK mojibake runs
+                code in 0x2013..0x2026 -> 1 // Windows-1252 smart quotes / dashes
+                code in 0x3400..0x4DBF || code in 0xE000..0xF8FF -> -4 // CJK Ext A / PUA
+                code in 0x0080..0x00BF -> -2 // C1 controls / Latin-1 symbols from CJK mojibake
+                code < 0x20 && ch != '\n' && ch != '\r' && ch != '\t' -> -6
+                code == 0xFFFD -> -10
+                else -> 0
+            }
+        }
+        return score
+    }
+
     private fun legacyCandidates(): List<Charset> = listOf(
-        "GB18030", "EUC-KR", "Shift_JIS", "Big5", "windows-1252"
+        "Shift_JIS", "EUC-KR", "GB18030", "Big5", "windows-1252"
     ).mapNotNull { name -> runCatching { charset(name) }.getOrNull() }
 
     private fun strictDecode(bytes: ByteArray, offset: Int, cs: Charset): String? = try {

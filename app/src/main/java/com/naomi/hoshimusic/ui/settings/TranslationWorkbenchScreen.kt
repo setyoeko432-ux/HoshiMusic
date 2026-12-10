@@ -7,6 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -16,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -32,6 +36,11 @@ import com.naomi.hoshimusic.ui.LibraryUiState
 import com.naomi.hoshimusic.ui.PlaybackViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
+
+private val WORKBENCH_TS_REGEX = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.,:](\\d{1,3}))?\\]")
+private val WORKBENCH_LINE_NUM_REGEX = Regex("^\\s*(?:\\[)?(\\d+)(?:\\])?[.):\\s-]+(.+)")
+private const val AI_TIMESTAMP_MATCH_TOLERANCE_MS = 2_000L
 
 @androidx.media3.common.util.UnstableApi
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,7 +55,7 @@ internal fun TranslationWorkbenchScreen(
     var userCorrections by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     
     val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val useSideBySide = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || configuration.screenWidthDp >= 600
 
     LaunchedEffect(selectedSong) {
         selectedSong?.let { song ->
@@ -57,9 +66,9 @@ internal fun TranslationWorkbenchScreen(
         }
     }
 
-    if (isLandscape) {
-        // Landscape View: side-by-side 0.4 / 0.6
-        Row(Modifier.fillMaxSize()) {
+    if (useSideBySide) {
+        // Landscape / Tablet View: side-by-side 0.4 / 0.6
+        Row(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
             Box(Modifier.weight(0.4f).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
                 CollectionList(libraryState.songs, selectedSong) { selectedSong = it }
             }
@@ -70,12 +79,12 @@ internal fun TranslationWorkbenchScreen(
         }
     } else {
         // Portrait View: Vertical Stack
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(0.4f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+            Box(Modifier.weight(0.38f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
                 CollectionList(libraryState.songs, selectedSong) { selectedSong = it }
             }
             Box(Modifier.height(1.dp).fillMaxWidth().background(MaterialTheme.colorScheme.outlineVariant))
-            Box(Modifier.weight(0.6f).fillMaxWidth()) {
+            Box(Modifier.weight(0.62f).fillMaxWidth()) {
                 EditorGrid(selectedSong, lyricsLines, userCorrections, playbackViewModel) { userCorrections = it }
             }
         }
@@ -84,7 +93,7 @@ internal fun TranslationWorkbenchScreen(
 
 @Composable
 private fun CollectionList(songs: List<Song>, selected: Song?, onSelect: (Song) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         items(songs, key = { "tw_${it.id}_${it.stableId}" }) { song ->
             val isSelected = selected?.stableId == song.stableId
             ListItem(
@@ -109,21 +118,29 @@ private fun EditorGrid(
     playbackViewModel: PlaybackViewModel,
     onCorrectionsUpdate: (Map<Long, String>) -> Unit
 ) {
+    val coroutineScope = rememberCoroutineScope()
+
     if (selectedSong == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Pilih lagu dari koleksi untuk mulai mengedit", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(
+                "Pilih lagu dari koleksi untuk mulai mengedit",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
         }
     } else {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     "Editor: ${selectedSong.title}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
 
@@ -147,27 +164,30 @@ private fun EditorGrid(
                     Icon(Icons.Rounded.ContentCopy, "Salin Prompt AI")
                 }
 
-                Spacer(Modifier.width(8.dp))
-                
                 var showPasteDialog by remember { mutableStateOf(false) }
-                Button(onClick = { showPasteDialog = true }) {
-                    Icon(Icons.Rounded.ContentPaste, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Tempel AI")
+                Button(
+                    onClick = { showPasteDialog = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Tempel AI", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 
                             if (showPasteDialog) {
                                 var pasteText by remember { mutableStateOf("") }
                                 val clipboard = LocalClipboardManager.current
+                                val screenHeightDp = LocalConfiguration.current.screenHeightDp
+                                val maxFieldHeight = (screenHeightDp * 0.28f).dp.coerceIn(96.dp, 200.dp)
                                 AlertDialog(
                                     onDismissRequest = { showPasteDialog = false },
                                     title = { Text("Tempel dari AI") },
                                     text = {
-                                        Column {
+                                        Column(Modifier.verticalScroll(rememberScrollState())) {
                                             OutlinedTextField(
                                                 value = pasteText,
                                                 onValueChange = { pasteText = it },
-                                                modifier = Modifier.fillMaxWidth().height(200.dp),
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = maxFieldHeight),
                                                 placeholder = { Text("Klik tombol di bawah untuk tempel instan...") }
                                             )
                                             Spacer(Modifier.height(8.dp))
@@ -188,11 +208,11 @@ private fun EditorGrid(
                                         TextButton(onClick = {
                                             val text = pasteText
                                             var newMap = userCorrections
+                                            val batchOverrides = mutableMapOf<Long, String>()
                                             
                                             // [V17]: Multi-segment parser using findAll
-                                            val tsRegex = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.,:](\\d{1,3}))?\\]")
-                                            
-                                            val tsMatches = tsRegex.findAll(text).toList()
+                                            val tsMatches = WORKBENCH_TS_REGEX.findAll(text).toList()
+                                            val editableLines = lyricsLines.filter { it.text != "♪" }
                                             
                                             if (tsMatches.isNotEmpty()) {
                                                 // Handle standard [mm:ss.ss] format with potential multiple segments per line
@@ -206,24 +226,43 @@ private fun EditorGrid(
                                                     val segmentText = text.substring(start, end).trim()
                                                     
                                                     val tsMs = com.naomi.hoshimusic.data.lrc.LrcTimestampParser.parseTimestamp(m, s, f)
-                                                    val anchor = lyricsLines.minByOrNull { Math.abs(it.timestampMs - tsMs) }
+                                                    val anchor = editableLines
+                                                        .minByOrNull { abs(it.timestampMs - tsMs) }
+                                                        ?.takeIf { abs(it.timestampMs - tsMs) <= AI_TIMESTAMP_MATCH_TOLERANCE_MS }
                                                     
                                                     if (anchor != null && segmentText.isNotEmpty()) {
-                                                        playbackViewModel.saveTranslationOverride(selectedSong.stableId, anchor.timestampMs, segmentText)
+                                                        batchOverrides[anchor.timestampMs] = segmentText
                                                         newMap = newMap + (anchor.timestampMs to segmentText)
                                                     }
                                                 }
                                             } else {
-                                                // Fallback to line-by-line ID-based parsing if no timestamps found
+                                                // Fallback to 1-based line-numbered parsing mapped to actual lyric timestamps
                                                 text.split("\n").forEach { l ->
-                                                    val match = Regex("(?:\\[)?(\\d+)(?:\\])?[:\\s-]+(.*)").find(l)
+                                                    val match = WORKBENCH_LINE_NUM_REGEX.find(l)
                                                     if (match != null) {
-                                                        val ts = match.groupValues[1].toLongOrNull() ?: return@forEach
+                                                        val lineNumber = match.groupValues[1].toIntOrNull() ?: return@forEach
+                                                        val targetLine = editableLines.getOrNull(lineNumber - 1) ?: return@forEach
                                                         val txt = match.groupValues[2].trim()
                                                         if (txt.isNotEmpty()) {
-                                                            playbackViewModel.saveTranslationOverride(selectedSong.stableId, ts, txt)
-                                                            newMap = newMap + (ts to txt)
+                                                            batchOverrides[targetLine.timestampMs] = txt
+                                                            newMap = newMap + (targetLine.timestampMs to txt)
                                                         }
+                                                    }
+                                                }
+                                            }
+                                            
+                                            if (batchOverrides.isNotEmpty()) {
+                                                val entries = batchOverrides.entries.toList()
+                                                val songId = selectedSong.stableId
+                                                if (entries.size == 1) {
+                                                    val (ts, txt) = entries[0]
+                                                    playbackViewModel.saveTranslationOverride(songId, ts, txt)
+                                                } else {
+                                                    val bulk = entries.dropLast(1).associate { it.key to it.value }
+                                                    val (lastTs, lastTxt) = entries.last()
+                                                    coroutineScope.launch {
+                                                        playbackViewModel.lyricsRepository.saveTranslationOverrides(songId, bulk)
+                                                        playbackViewModel.saveTranslationOverride(songId, lastTs, lastTxt)
                                                     }
                                                 }
                                             }
@@ -246,13 +285,51 @@ private fun EditorGrid(
                 Text("Koreksi Baru", modifier = Modifier.weight(0.55f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             }
 
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(lyricsLines) { line ->
-                    if (line.text == "♪") return@items
-                    
-                    val timestampStr = formatTimestampCorrection(line.timestampMs)
-                    var currentText by remember(line.timestampMs, userCorrections) {
-                        mutableStateOf(userCorrections[line.timestampMs] ?: "")
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                itemsIndexed(
+                    lyricsLines,
+                    key = { index, line -> "${selectedSong.stableId}_${index}_${line.timestampMs}" }
+                ) { _, line ->
+                    if (line.text == "♪") return@itemsIndexed
+
+                    val songId = selectedSong.stableId
+                    val timestampMs = line.timestampMs
+                    val savedText = userCorrections[timestampMs] ?: ""
+                    val timestampStr = formatTimestampCorrection(timestampMs)
+                    var currentText by remember(songId, timestampMs, savedText) {
+                        mutableStateOf(savedText)
+                    }
+                    val editHolder = remember(songId, timestampMs) {
+                        object {
+                            var text = savedText
+                            var lastCommitted = savedText
+                        }
+                    }
+                    LaunchedEffect(savedText) {
+                        editHolder.lastCommitted = savedText
+                        editHolder.text = savedText
+                    }
+                    val latestSelectedSongId by rememberUpdatedState(selectedSong.stableId)
+                    val latestCorrections by rememberUpdatedState(userCorrections)
+                    val latestOnCorrectionsUpdate by rememberUpdatedState(onCorrectionsUpdate)
+
+                    val commitIfChanged = {
+                        val textToSave = editHolder.text
+                        if (textToSave != editHolder.lastCommitted) {
+                            editHolder.lastCommitted = textToSave
+                            playbackViewModel.saveTranslationOverride(songId, timestampMs, textToSave)
+                            if (latestSelectedSongId == songId) {
+                                latestOnCorrectionsUpdate(latestCorrections + (timestampMs to textToSave))
+                            }
+                        }
+                    }
+
+                    var wasFocused by remember(songId, timestampMs) { mutableStateOf(false) }
+
+                    DisposableEffect(songId, timestampMs) {
+                        onDispose {
+                            commitIfChanged()
+                        }
                     }
 
                     Row(
@@ -265,21 +342,37 @@ private fun EditorGrid(
                             text = "$timestampStr ${line.text}",
                             modifier = Modifier.weight(0.45f),
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.width(8.dp))
                         OutlinedTextField(
                             value = currentText,
-                            onValueChange = { currentText = it },
-                            modifier = Modifier.weight(0.55f),
+                            onValueChange = {
+                                currentText = it
+                                editHolder.text = it
+                            },
+                            modifier = Modifier
+                                .weight(0.55f)
+                                .onFocusChanged { focusState ->
+                                    if (wasFocused && !focusState.isFocused) {
+                                        commitIfChanged()
+                                    }
+                                    wasFocused = focusState.isFocused
+                                },
                             textStyle = MaterialTheme.typography.bodySmall,
-                            placeholder = { Text("Koreksi Terjemahan", fontSize = 10.sp) },
+                            placeholder = {
+                                Text(
+                                    "Koreksi Terjemahan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = {
-                                playbackViewModel.saveTranslationOverride(selectedSong.stableId, line.timestampMs, currentText)
-                                onCorrectionsUpdate(userCorrections + (line.timestampMs to currentText))
+                                commitIfChanged()
                             })
                         )
                     }
@@ -291,9 +384,10 @@ private fun EditorGrid(
 }
 
 private fun formatTimestampCorrection(ms: Long): String {
-    val totalSeconds = ms / 1000
+    val safeMs = ms.coerceAtLeast(0L)
+    val totalSeconds = safeMs / 1000
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
-    val millis = (ms % 1000) / 10
-    return String.format(Locale.US, "[%02d:%02d.%02d]", minutes, seconds, millis)
+    val millis = safeMs % 1000
+    return String.format(Locale.US, "[%02d:%02d.%03d]", minutes, seconds, millis)
 }

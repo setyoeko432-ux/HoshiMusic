@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
@@ -48,19 +49,50 @@ internal fun SeekSection(
     
     val smoothPositionState = rememberSmoothPosition(rawPosition, isPlaying, playbackSpeed)
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-        SeekSliderAndDuration(
-            smoothPositionState = smoothPositionState,
-            durationMs = durationMs,
-            onSeek = onSeek
-        )
-        Spacer(Modifier.height(20.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onToggleShuffle) { Icon(Icons.Rounded.Shuffle, null, tint = if (shuffleEnabled) Color.White else Color.White.copy(alpha = 0.3f)) }
-            IconButton(onClick = onSkipPrevious) { Icon(Icons.Rounded.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
-            PressPlayButton(isPlaying, onTogglePlayback, accentColor = Color.White)
-            IconButton(onClick = onSkipNext) { Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
-            IconButton(onClick = onCycleRepeat) { Icon(if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, null, tint = if (repeatMode != Player.REPEAT_MODE_OFF) Color.White else Color.White.copy(alpha = 0.3f)) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val horizontalPadding = if (maxWidth < 340.dp) 12.dp else 24.dp
+        val innerWidth = maxWidth - horizontalPadding * 2
+        val isCompactControls = innerWidth < 290.dp
+        val isTightControls = innerWidth < 240.dp
+
+        val buttonModifier = when {
+            isTightControls -> Modifier.size(36.dp)
+            isCompactControls -> Modifier.size(42.dp)
+            else -> Modifier
+        }
+        val skipIconSize = when {
+            isTightControls -> 26.dp
+            isCompactControls -> 30.dp
+            else -> 34.dp
+        }
+        val playButtonSize = when {
+            isTightControls -> 52.dp
+            isCompactControls -> 60.dp
+            else -> 72.dp
+        }
+
+        Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
+            SeekSliderAndDuration(
+                smoothPositionState = smoothPositionState,
+                durationMs = durationMs,
+                onSeek = onSeek
+            )
+            Spacer(Modifier.height(if (isCompactControls) 12.dp else 20.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onToggleShuffle, modifier = buttonModifier) {
+                    Icon(Icons.Rounded.Shuffle, null, tint = if (shuffleEnabled) Color.White else Color.White.copy(alpha = 0.3f))
+                }
+                IconButton(onClick = onSkipPrevious, modifier = buttonModifier) {
+                    Icon(Icons.Rounded.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(skipIconSize))
+                }
+                PressPlayButton(isPlaying, onTogglePlayback, accentColor = Color.White, sizeOverride = playButtonSize)
+                IconButton(onClick = onSkipNext, modifier = buttonModifier) {
+                    Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(skipIconSize))
+                }
+                IconButton(onClick = onCycleRepeat, modifier = buttonModifier) {
+                    Icon(if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, null, tint = if (repeatMode != Player.REPEAT_MODE_OFF) Color.White else Color.White.copy(alpha = 0.3f))
+                }
+            }
         }
     }
 }
@@ -95,13 +127,17 @@ private fun SeekSliderAndDuration(
         Text(
             text = formatDuration(displayedSecond * 1000L),
             style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.7f)
+            color = Color.White.copy(alpha = 0.7f),
+            maxLines = 1,
+            softWrap = false
         )
         Spacer(Modifier.weight(1f))
         Text(
             text = formatDuration(durationMs),
             style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.7f)
+            color = Color.White.copy(alpha = 0.7f),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -114,7 +150,10 @@ private fun SeekSliderOnly(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit
 ) {
-    val sliderValue = (if (draggedPosition >= 0f) draggedPosition else smoothPositionState.value.toFloat())
+    val throttledPositionMs by remember(smoothPositionState) {
+        derivedStateOf { (smoothPositionState.value / 200L) * 200L }
+    }
+    val sliderValue = (if (draggedPosition >= 0f) draggedPosition else throttledPositionMs.toFloat())
         .coerceIn(0f, safeDuration)
     Slider(
         value = sliderValue,
@@ -127,12 +166,18 @@ private fun SeekSliderOnly(
 }
 
 @Composable
-internal fun PressPlayButton(isPlaying: Boolean, onClick: () -> Unit, compact: Boolean = false, accentColor: Color = Color.White) {
+internal fun PressPlayButton(
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    compact: Boolean = false,
+    accentColor: Color = Color.White,
+    sizeOverride: Dp? = null
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.84f else 1f, spring(dampingRatio = 0.5f, stiffness = 700f), label = "playButtonPress")
-    val size = if (compact) 40.dp else 72.dp
-    val iconSize = if (compact) 24.dp else 38.dp
+    val size = sizeOverride ?: if (compact) 40.dp else 72.dp
+    val iconSize = if (sizeOverride != null) (sizeOverride * 0.53f) else if (compact) 24.dp else 38.dp
     Surface(shape = CircleShape, color = accentColor, contentColor = Color.Black, modifier = Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale }.clickable(interactionSource = interaction, indication = null, onClick = onClick)) {
         Box(contentAlignment = Alignment.Center) { AnimatedPlayPauseIcon(isPlaying, iconSize, Color.Black) }
     }

@@ -1,16 +1,12 @@
 package com.naomi.hoshimusic.worker
 
 import android.content.Context
-import android.net.Uri
 import android.util.Log
+import androidx.core.content.edit
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import androidx.core.content.edit
 import com.naomi.hoshimusic.data.AudioMetadataReader
 import com.naomi.hoshimusic.data.MediaMapper
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.size.Size
 import com.naomi.hoshimusic.data.db.HoshiDatabase
 import com.naomi.hoshimusic.data.metadata.ScanStatus
 import com.naomi.hoshimusic.data.metadata.TagEngine
@@ -23,6 +19,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Orchestrator: Background deep scanning (Phase 5)
@@ -54,18 +51,22 @@ class MetadataWorker(
     private val userPreferences = com.naomi.hoshimusic.data.UserPreferences(context)
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        // [V31]: Force metadata re-scan if TagEngine version increased
+        // [V31]: Force metadata re-scan if TagEngine version increased (skip reset on fresh install)
         val prefs = applicationContext.getSharedPreferences("hoshi_prefs", Context.MODE_PRIVATE)
         val lastTagVer = prefs.getInt("tag_engine_ver", 0)
         if (lastTagVer < TagEngine.VERSION) {
-            musicDao.resetMetadata()
+            if (lastTagVer > 0) {
+                musicDao.resetMetadata()
+            }
             prefs.edit { putInt("tag_engine_ver", TagEngine.VERSION) }
         }
 
-        // [Fase 6] Cek migrasi romanizer
+        // [Fase 6] Cek migrasi romanizer (skip reset on fresh install)
         val lastVer = prefs.getInt("romanizer_ver", 0)
         if (lastVer < com.naomi.hoshimusic.util.HoshiRomanizer.VERSION) {
-            musicDao.resetRomanization()
+            if (lastVer > 0) {
+                musicDao.resetRomanization()
+            }
             prefs.edit { putInt("romanizer_ver", com.naomi.hoshimusic.util.HoshiRomanizer.VERSION) }
         }
 
@@ -74,13 +75,17 @@ class MetadataWorker(
             return@withContext Result.success()
         }
 
+        val aiEnabled = userPreferences.aiTaggingEnabled.firstOrNull() ?: true
+        val aiModelAvailable = AtomicBoolean(true)
+
         val deadline = System.currentTimeMillis() + MAX_RUNTIME_MS
         val attempted = HashSet<String>()
         var transientFailures = false
         val semaphore = Semaphore(4) // Phase 2: Parallel limit
 
         while (System.currentTimeMillis() < deadline) {
-            val batch = musicDao.getUnscannedSongs().filter { it.mediaId !in attempted }
+            val rawBatch = musicDao.getUnscannedSongs()
+            val batch = rawBatch.filter { it.mediaId !in attempted }
             if (batch.isEmpty()) break
 
             val results = coroutineScope {
@@ -101,7 +106,7 @@ class MetadataWorker(
                                 val updatedDomain = domain.copy(
                                     bitrate = deep.bitrate ?: domain.bitrate,
                                     sampleRate = deep.sampleRate ?: domain.sampleRate,
-                                    bitDepth = deep.bitDepth ?: domain.bitDepth,
+                                    bitDepth = if (deep.isFormatVerified) deep.bitDepth else (deep.bitDepth ?: domain.bitDepth),
                                     channels = deep.channels ?: domain.channels,
                                     format = deep.format ?: domain.format,
                                     container = deep.container ?: domain.container,
@@ -126,30 +131,29 @@ class MetadataWorker(
                                 // Phase 4: Deferred artwork (removed enqueue pre-cache)
 
                                 var scanned = MediaMapper.mergeWithExisting(updatedDomain, entity)
-                                scanned = MediaMapper.repairTexts(scanned)
-
-                                if (entity.languageOverride == null) {
-                                    scanned = MediaMapper.processMetadata(scanned)
-                                }
+                                scanned = MediaMapper.processMetadata(scanned)
 
                                 // [P3]: Smart AI Tagging (Non-Realtime / Background scan)
                                 try {
-                                    val aiEnabled = userPreferences.aiTaggingEnabled.firstOrNull() ?: true
-                                    if (aiEnabled && entity.absolutePath != null) {
+                                    if (aiEnabled && aiModelAvailable.get() && entity.absolutePath != null) {
                                         val file = java.io.File(entity.absolutePath)
                                         val aiRes = classifierEngine.classifyAudioFile(file)
-                                        aiTagsDao.insertOrUpdateTags(
-                                            com.naomi.hoshimusic.data.db.SongAiTags(
-                                                songMediaId = entity.mediaId,
-                                                predictedGenre = aiRes.predictedGenre,
-                                                genreConfidence = aiRes.confidence,
-                                                bpmDetected = aiRes.bpm,
-                                                keyDetected = aiRes.key,
-                                                analysisStatus = aiRes.status,
-                                                analyzedAtMs = System.currentTimeMillis(),
-                                                isOffline = true
+                                        if (aiRes.status == "SKIPPED_NO_MODEL") {
+                                            aiModelAvailable.set(false)
+                                        } else {
+                                            aiTagsDao.insertOrUpdateTags(
+                                                com.naomi.hoshimusic.data.db.SongAiTags(
+                                                    songMediaId = entity.mediaId,
+                                                    predictedGenre = aiRes.predictedGenre,
+                                                    genreConfidence = aiRes.confidence,
+                                                    bpmDetected = aiRes.bpm,
+                                                    keyDetected = aiRes.key,
+                                                    analysisStatus = aiRes.status,
+                                                    analyzedAtMs = System.currentTimeMillis(),
+                                                    isOffline = true
+                                                )
                                             )
-                                        )
+                                        }
                                     }
                                 } catch (e: Exception) {
                                     Log.w(TAG, "AI tagging skipped for ${entity.mediaId}: ${e.message}")
@@ -174,7 +178,7 @@ class MetadataWorker(
 
             if (results.isNotEmpty()) musicDao.insertSongs(results)
 
-            if (batch.size < BATCH_SIZE) break
+            if (rawBatch.size < BATCH_SIZE) break
         }
 
         // Lanjutkan via WorkManager backoff hanya bila ada pekerjaan nyata:
@@ -194,7 +198,7 @@ class MetadataWorker(
 
         // Margin aman dari batas eksekusi ~10 menit WorkManager
         val MAX_RUNTIME_MS = TimeUnit.MINUTES.toMillis(8)
-        
+
         const val MAX_TRANSIENT_ATTEMPTS = 3
         const val MAX_TOTAL_ATTEMPTS = 8
     }

@@ -7,12 +7,15 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -25,7 +28,9 @@ import kotlin.math.sqrt
  *  4. Batas durasi (default 5 detik) dan ukuran file.
  *  5. Menghasilkan WAV valid dan `capture_manifest.json`.
  */
-class DiagCaptureManager(private val context: Context) {
+class DiagCaptureManager(context: Context) {
+
+    private val appContext = context.applicationContext
 
     companion object {
         private const val TAG = "DiagCapture"
@@ -45,6 +50,9 @@ class DiagCaptureManager(private val context: Context) {
     @Volatile
     private var currentSessionId: String = ""
 
+    @Volatile
+    private var captureFuture: Future<*>? = null
+
     private var sampleRate: Int = 44100
     private var channels: Int = 2
 
@@ -60,7 +68,7 @@ class DiagCaptureManager(private val context: Context) {
     private val active = AtomicBoolean(false)
 
     // Stage frame counters for bounded capture
-    private val stageFramesWritten = mutableMapOf<String, AtomicLong>()
+    private val stageFramesWritten = ConcurrentHashMap<String, AtomicLong>()
 
     // PCM Metrics accumulators
     data class StageMetrics(
@@ -73,7 +81,7 @@ class DiagCaptureManager(private val context: Context) {
         var clipCount: Long = 0L
     )
 
-    private val metricsMap = mutableMapOf<String, StageMetrics>()
+    private val metricsMap = ConcurrentHashMap<String, StageMetrics>()
 
     fun startSession(sessionId: String, sampleRate: Int = 44100, channels: Int = 2) {
         if (active.getAndSet(true)) return
@@ -82,35 +90,37 @@ class DiagCaptureManager(private val context: Context) {
         this.channels = channels
         this.isCapturing = true
 
+        queue.clear()
         stageFramesWritten.clear()
         metricsMap.clear()
 
-        val captureDir = File(context.filesDir, "diag_captures/$sessionId")
+        val captureDir = File(appContext.filesDir, "diag_captures/$sessionId")
         if (!captureDir.exists()) captureDir.mkdirs()
 
         DiagLog.i(TAG, "Mulai PCM capture session=$sessionId sr=$sampleRate ch=$channels dir=${captureDir.absolutePath}")
 
-        executor.submit { processQueueLoop(captureDir) }
+        captureFuture = executor.submit { processQueueLoop(captureDir) }
     }
 
     /**
      * Non-blocking capture feeder, aman dipanggil dari audio thread.
      */
     fun offerPcmData(stage: String, isFloat: Boolean, buffer: ByteBuffer, offsetBytes: Int, lengthBytes: Int) {
-        if (!active.get() || lengthBytes <= 0) return
+        if (!active.get() || lengthBytes <= 0 || offsetBytes < 0) return
 
         val writtenCounter = stageFramesWritten.getOrPut(stage) { AtomicLong(0L) }
-        val framesInPacket = if (isFloat) lengthBytes / 8 else lengthBytes / 4
         if (writtenCounter.get() >= MAX_CAPTURE_FRAMES) return // Limit reached
 
-        // Preallocated or copied packet
-        val copy = ByteArray(minOf(lengthBytes, 4096))
-        val oldPos = buffer.position()
-        buffer.position(offsetBytes)
-        val readLen = minOf(lengthBytes, copy.size)
-        buffer.get(copy, 0, readLen)
-        buffer.position(oldPos)
+        val dup = buffer.duplicate()
+        val available = (dup.limit() - offsetBytes).coerceAtLeast(0)
+        val readLen = minOf(lengthBytes, 4096, available)
+        if (readLen <= 0) return
 
+        val copy = ByteArray(readLen)
+        dup.position(offsetBytes)
+        dup.get(copy, 0, readLen)
+
+        val framesInPacket = if (isFloat) readLen / 8 else readLen / 4
         val packet = CapturePacket(stage, isFloat, copy, readLen)
         if (queue.offer(packet)) {
             writtenCounter.addAndGet(framesInPacket.toLong())
@@ -118,13 +128,13 @@ class DiagCaptureManager(private val context: Context) {
     }
 
     fun stopSession(): Map<String, StageMetrics> {
-        if (!active.getAndSet(false)) return metricsMap
+        if (!active.getAndSet(false)) return metricsMap.toMap()
         isCapturing = false
 
-        // Wait brief drain
-        Thread.sleep(100)
+        runCatching { captureFuture?.get(5, TimeUnit.SECONDS) }
+        captureFuture = null
 
-        val captureDir = File(context.filesDir, "diag_captures/$currentSessionId")
+        val captureDir = File(appContext.filesDir, "diag_captures/$currentSessionId")
         writeManifestJson(captureDir)
 
         DiagLog.i(TAG, "PCM capture selesai session=$currentSessionId. Manifest ditulis.")
@@ -302,8 +312,8 @@ class DiagCaptureManager(private val context: Context) {
             sb.append("      \"file\": \"$fileName\",\n")
             sb.append("      \"frames\": ${m.frames},\n")
             sb.append("      \"durationMs\": $durationMs,\n")
-            sb.append("      \"peakDb\": ${"%.2f".format(20f * kotlin.math.log10(max(1e-6f, m.peak)))},\n")
-            sb.append("      \"rmsDb\": ${"%.2f".format(rmsDb)},\n")
+            sb.append("      \"peakDb\": ${"%.2f".format(Locale.US, 20f * kotlin.math.log10(max(1e-6f, m.peak)))},\n")
+            sb.append("      \"rmsDb\": ${"%.2f".format(Locale.US, rmsDb)},\n")
             sb.append("      \"nanCount\": ${m.nanCount},\n")
             sb.append("      \"infCount\": ${m.infCount},\n")
             sb.append("      \"clipCount\": ${m.clipCount}\n")

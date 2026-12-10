@@ -15,7 +15,6 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.naomi.hoshimusic.data.UserPreferences
@@ -26,7 +25,6 @@ import kotlinx.coroutines.cancel
 import com.naomi.hoshimusic.playback.dsp.DspConfigRepository
 import com.naomi.hoshimusic.playback.dsp.DspRuntimeCoordinator
 import com.naomi.hoshimusic.playback.dsp.DspStatusBridge
-import com.naomi.hoshimusic.playback.dsp.DspTelemetryBridge
 import com.naomi.hoshimusic.playback.route.BluetoothClarityMonitor
 import com.naomi.hoshimusic.playback.route.VolumeObserver
 import com.naomi.hoshimusic.playback.route.WiredRoutingManager
@@ -37,7 +35,6 @@ import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.pow
 
 @UnstableApi
 class MusicPlaybackService : MediaSessionService() {
@@ -90,11 +87,11 @@ class MusicPlaybackService : MediaSessionService() {
     private lateinit var preferences: UserPreferences
     private lateinit var dspConfigRepository: DspConfigRepository
     private lateinit var dspRuntimeCoordinator: DspRuntimeCoordinator
-    
+
     // DspProcessor hanya dipakai bila DSP benar-benar aktif. Diinisialisasi lazy
     // untuk menghindari System.loadLibrary("hoshi_dsp") saat tidak diperlukan.
     private var dspProcessor: HoshiDspProcessor? = null
-    
+
     private lateinit var volumeObserver: VolumeObserver
     private lateinit var btClarityMonitor: BluetoothClarityMonitor
     private lateinit var wiredRoutingManager: WiredRoutingManager
@@ -106,7 +103,7 @@ class MusicPlaybackService : MediaSessionService() {
     // [A7-FREEZE] Berapa kali rantai audio sudah dibangun ulang karena beku.
     // Dibatasi supaya state macet tidak berubah jadi rebuild tak berujung.
     private var dspRecoveryAttempts = 0
-    
+
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val handler = Handler(Looper.getMainLooper())
 
@@ -115,7 +112,7 @@ class MusicPlaybackService : MediaSessionService() {
         val isActuallyProcessing = dsp?.isActuallyProcessing ?: false
         val status = when {
             !HoshiDspProcessor.libraryLoaded -> AudioPathStatus.DSP_ERROR
-            dsp == null -> AudioPathStatus.DSP_BYPASS
+            dsp == null || currentBypassEnabled || dsp.boutiqueBypassActive -> AudioPathStatus.DSP_BYPASS
             isActuallyProcessing -> AudioPathStatus.DSP_ACTIVE
             // [V26]: Processor ada tapi belum memproses (nonaktif oleh pengguna,
             // atau sedang nego format). Laporkan ATTACHED supaya sinyal UI tetap
@@ -128,9 +125,9 @@ class MusicPlaybackService : MediaSessionService() {
     /**
      * [A7-FREEZE] Bangun ulang seluruh rantai audio setelah DSP beku.
      *
-     * Rantai yang dibangun ulang: HoshiDspProcessor (+ native handle) →
-     * DefaultAudioSink → AudioTrack. initializePlayer(forceRecreate = true)
-     * sudahYy preserves playlist, index, posisi, playWhenReady, repeat, dan
+     * Rantai yang dibangun ulang: HoshiDspProcessor (+ native handle) ->
+     * DefaultAudioSink -> AudioTrack. initializePlayer(forceRecreate = true)
+     * preserves playlist, index, posisi, playWhenReady, repeat, dan
      * shuffle, jadi pengguna tidak kehilangan letak lagu.
      *
      * Kalau sudah melewati batas percobaan, berhenti saja: lebih baik diam
@@ -141,7 +138,7 @@ class MusicPlaybackService : MediaSessionService() {
         if (dspRecoveryAttempts >= MAX_DSP_RECOVERY_ATTEMPTS) {
             DiagLog.w(
                 "HoshiService",
-                "DSP tetap beku setelah ${dspRecoveryAttempts}x rebuild → hentikan playback"
+                "DSP tetap beku setelah ${dspRecoveryAttempts}x rebuild -> hentikan playback"
             )
             player.stop()
             return
@@ -149,7 +146,7 @@ class MusicPlaybackService : MediaSessionService() {
         dspRecoveryAttempts++
         DiagLog.w(
             "HoshiService",
-            "DSP beku (frames tidak naik 3 detik) → rebuild rantai audio ke-${dspRecoveryAttempts}"
+            "DSP beku (frames tidak naik 3 detik) -> rebuild rantai audio ke-${dspRecoveryAttempts}"
         )
         // Processor lama dibuang supaya yang baru dibuat initializePlayer()
         // benar-benar baru, lengkap dengan native handle yang bersih.
@@ -162,8 +159,8 @@ class MusicPlaybackService : MediaSessionService() {
 
     private val savePositionTask = object : Runnable {
         override fun run() {
-            if (::player.isInitialized && player.mediaItemCount > 0) {
-                stateStore.save(player)
+            if (::player.isInitialized && player.mediaItemCount > 0 && player.isPlaying) {
+                stateStore.savePosition(player)
             }
             handler.postDelayed(this, SAVE_INTERVAL_MS)
         }
@@ -195,7 +192,7 @@ class MusicPlaybackService : MediaSessionService() {
         serviceScope.launch(Dispatchers.IO) {
             val uri = item.localConfiguration?.uri ?: return@launch
             val artFile = File(cacheDir, "art_${mediaId.hashCode()}.jpg")
-            
+
             if (artFile.exists() && artFile.length() > 0) {
                 val artworkUri = Uri.fromFile(artFile)
                 // [A7] Pre-load art into Coil memory cache to prevent "blank flash" in UI
@@ -260,10 +257,17 @@ class MusicPlaybackService : MediaSessionService() {
         stateStore = PlaybackStateStore(this)
         preferences = UserPreferences(this)
         dspConfigRepository = DspConfigRepository(preferences)
-        dspRuntimeCoordinator = DspRuntimeCoordinator(serviceScope, dspConfigRepository)
+        dspRuntimeCoordinator = DspRuntimeCoordinator(
+            scope = serviceScope,
+            configRepository = dspConfigRepository,
+            isPlatformSpatializerActive = {
+                ::spatializerManager.isInitialized &&
+                    spatializerManager.state.value.let { it.isEnabled && !it.isFallbackToCrossfeed }
+            }
+        )
         btClarityMonitor = BluetoothClarityMonitor(this)
         btClarityMonitor.register()
-        
+
         volumeObserver = VolumeObserver(this) { linearVolume ->
             dspProcessor?.setSystemVolume(linearVolume)
         }
@@ -276,7 +280,7 @@ class MusicPlaybackService : MediaSessionService() {
 
         // [P2]: Initialize Platform Spatializer (Android 13+)
         spatializerManager = SpatializerManager(this).apply { initialize() }
-        
+
         // [V22]: Always-On DSP initialization
         if (HoshiDspProcessor.libraryLoaded) {
             dspProcessor = HoshiDspProcessor().also {
@@ -284,15 +288,25 @@ class MusicPlaybackService : MediaSessionService() {
             }
         }
 
-        // [V28]: Ensure synchronous initialization for the first time 
+        // [V28]: Ensure synchronous initialization for the first time
         // to avoid null MediaSession during controller connection.
         initializePlayer()
-        
+
         // [V28]: Monitor player routing preference changes
+        var bypassPrimed = false
         serviceScope.launch {
             preferences.boutiqueBypassEnabled
                 .distinctUntilChanged()
                 .collect { enabled ->
+                    if (!bypassPrimed) {
+                        bypassPrimed = true
+                        currentBypassEnabled = enabled
+                        dspProcessor?.boutiqueBypassActive = enabled
+                        if (enabled && ::player.isInitialized) {
+                            player.setAudioAttributes(buildAudioAttributes(), true)
+                        }
+                        return@collect
+                    }
                     if (enabled != currentBypassEnabled || dspProcessor?.boutiqueBypassActive != enabled) {
                         currentBypassEnabled = enabled
                         dspProcessor?.boutiqueBypassActive = enabled
@@ -303,7 +317,7 @@ class MusicPlaybackService : MediaSessionService() {
                     }
                 }
         }
-        
+
         handler.postDelayed(savePositionTask, SAVE_INTERVAL_MS)
 
         // [Issue 2]: Slow status polling for signal path correctness
@@ -315,23 +329,11 @@ class MusicPlaybackService : MediaSessionService() {
         }
 
         // [A7-FREEZE] Watchdog + pemulihan.
-        //
-        // Gejalanya: DefaultAudioSink (media3 1.11.1) masuk play/pause loop
-        // internal begitu ada AudioProcessor pengguna. Renderer berhenti
-        // memanggil queueInput, jadi frames DSP membeku tanpa error dan tanpa
-        // underrun. Media3 tidak menyediakan jalan keluar dari keadaan itu.
-        //
-        // PENTING — hasil ukur di vivo/iQOO: membangun ulang rantai audio
-        // TIDAK menghilangkan keadaan beku, hanya memulai ulang hitungannya.
-        // Tanpa rebuild playback bertahan ~56 detik lalu beku; dengan rebuild
-        // hanya ~1,2 detik. Jadi penghitung hanya boleh disetel ulang setelah
-        // pemutaran sehat bertahan lama (HEALTHY_RESET_NS), kalau tidak batas
-        // rebuild tidak akan pernah tercapai dan audio akan terputus-putus.
         serviceScope.launch {
             var healthySinceNs = 0L
             while (isActive) {
                 val proc = dspProcessor
-                if (proc != null && ::player.isInitialized && player.playWhenReady) {
+                if (proc != null && !currentBypassEnabled && ::player.isInitialized && player.isPlaying) {
                     if (proc.checkFreeze(System.nanoTime())) {
                         healthySinceNs = 0L
                         recoverFromDspFreeze()
@@ -340,7 +342,7 @@ class MusicPlaybackService : MediaSessionService() {
                         if (System.nanoTime() - healthySinceNs >= HEALTHY_RESET_NS) {
                             DiagLog.i(
                                 "HoshiService",
-                                "Pemutaran sehat ${HEALTHY_RESET_NS / 1_000_000_000L}s → " +
+                                "Pemutaran sehat ${HEALTHY_RESET_NS / 1_000_000_000L}s -> " +
                                     "penghitung rebuild direset"
                             )
                             dspRecoveryAttempts = 0
@@ -366,23 +368,12 @@ class MusicPlaybackService : MediaSessionService() {
 
         // Monitoring parameter DSP via Coordinator
         serviceScope.launch {
-            dspRuntimeCoordinator.currentConfig.collect { config ->
+            dspRuntimeCoordinator.currentConfig.collect { _ ->
                 updateAudioPathStatus()
             }
         }
 
         // [DIAG] Heartbeat telemetri DSP.
-        //
-        // `HoshiDspProcessor.updateTelemetry()` dan `auditSnapshot()` tadinya
-        // DITULIS tapi tidak pernah dipanggil dari mana pun -- tidak ada cara
-        // melihat keadaan mesin dari perangkat. Dan logcat diblokir OEM di
-        // perangkat ini (lihat DiagLog), jadi tanpa heartbeat ini diagnosis
-        // "preset tidak berbeda" sama sekali mustahil.
-        //
-        // Yang dicetak dipilih karena semuanya diturunkan dari parameter preset:
-        // curAirBoostDb <- pAir, curVocalBoostDb <- pVocal,
-        // curSideBoostDb <- pWidth, curVirtualBassAmount <- pBass.
-        // Kalau preset benar-benar berbeda, angka-angka ini harus bergerak.
         serviceScope.launch {
             var beat = 0
             while (isActive) {
@@ -405,8 +396,6 @@ class MusicPlaybackService : MediaSessionService() {
             }
         }
 
-        // BT Clarity Guard dsb sekarang ditangani oleh dspConfigRepository
-        
         // [V18]: Wire SkipSilence sensor to user preference
         serviceScope.launch {
             preferences.autoSkipIntroOutro.collect { enabled ->
@@ -429,28 +418,39 @@ class MusicPlaybackService : MediaSessionService() {
                 preferences.spatialAudioEnabled,
                 preferences.spatialAudioPreset
             ) { enabled, preset -> enabled to preset }
-            .distinctUntilChanged()
-            .collect { (enabled, preset) ->
-                spatializerManager.updateSpatialAudioConfig(enabled, preset)
-                val spatState = spatializerManager.state.value
-                if (spatState.isEnabled && !spatState.isFallbackToCrossfeed) {
-                    // Platform Spatializer aktif -> matikan custom crossfeed DSP agar tidak double processing
-                    dspProcessor?.setSpatialAudio(false, preset)
-                } else {
-                    // Fallback / Standar -> jalankan custom C++ crossfeed DSP
-                    dspProcessor?.setSpatialAudio(enabled, preset)
+                .distinctUntilChanged()
+                .collect { (enabled, preset) ->
+                    spatializerManager.updateSpatialAudioConfig(enabled, preset)
                 }
+        }
+
+        serviceScope.launch {
+            kotlinx.coroutines.flow.combine(
+                preferences.spatialAudioEnabled,
+                preferences.spatialAudioPreset,
+                spatializerManager.state
+            ) { appEnabled, preset, spatState ->
+                Triple(appEnabled, preset, spatState.isEnabled && !spatState.isFallbackToCrossfeed)
             }
+                .distinctUntilChanged()
+                .collect { (appEnabled, preset, usePlatformSpatializer) ->
+                    if (usePlatformSpatializer) {
+                        // Platform Spatializer aktif -> matikan custom crossfeed DSP agar tidak double processing
+                        dspProcessor?.setSpatialAudio(false, preset)
+                    } else {
+                        // Fallback / Standar -> jalankan custom C++ crossfeed DSP
+                        dspProcessor?.setSpatialAudio(appEnabled, preset)
+                    }
+                    if (::player.isInitialized) {
+                        val nextAttrs = buildAudioAttributes()
+                        if (player.audioAttributes != nextAttrs) {
+                            player.setAudioAttributes(nextAttrs, true)
+                        }
+                    }
+                }
         }
 
         // [P1]: Monitor Low Latency Audio preference changes
-        // distinctUntilChanged() menyaring nilai duplikat berurutan, BUKAN emisi
-        // pertama — dan DataStore selalu emit nilai awal saat flow baru dikoleksi.
-        // Tanpa penjaga di bawah, initializePlayer() yang barusan dibangun
-        // langsung dibongkar dan dibangun ulang setiap kali service start:
-        // AudioTrack di-churn dua kali dan MediaSession.player ditukar di
-        // tengah koneksi controller. Lewati emisi pertama; nilai itu sudah
-        // dipakai untuk membangun player di atas.
         var lowLatencyPrimed = false
         serviceScope.launch {
             preferences.lowLatencyAudio.distinctUntilChanged().collect { _ ->
@@ -465,22 +465,54 @@ class MusicPlaybackService : MediaSessionService() {
         }
     }
 
+    @Suppress("WrongConstant")
+    private fun buildAudioAttributes(): AudioAttributes {
+        val usePlatformSpatializer = ::spatializerManager.isInitialized &&
+            spatializerManager.state.value.let { it.isEnabled && !it.isFallbackToCrossfeed }
+
+        return if (currentBypassEnabled) {
+            // [Issue 12]: Boutique Bypass Path
+            AudioAttributes.Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .setUsage(C.USAGE_GAME)
+                .setFlags(C.FLAG_AUDIBILITY_ENFORCED)
+                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
+                .setIsContentSpatialized(true)
+                .build()
+        } else if (usePlatformSpatializer) {
+            // Platform Spatializer enabled: allow Android spatialization
+            AudioAttributes.Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .setUsage(C.USAGE_MEDIA)
+                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
+                .setIsContentSpatialized(false)
+                .build()
+        } else {
+            // [V28]: Standard High-Compatibility Path
+            // Best for MP3/AAC and standard hardware paths
+            AudioAttributes.Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .setUsage(C.USAGE_MEDIA)
+                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
+                .setIsContentSpatialized(true)
+                .build()
+        }
+    }
+
     /**
      * Inisialisasi atau membangun ulang ExoPlayer.
      * @param forceRecreate Jika true, akan memaksa penghapusan player lama dan pemindahan state.
      */
     private fun initializePlayer(forceRecreate: Boolean = false) {
-        // Dipakai untuk memverifikasi di perangkat bahwa player TIDAK dibangun
-        // ulang saat service start (regresi yang sebelumnya ada).
         DiagLog.i(
             "HoshiService",
             "initializePlayer forceRecreate=$forceRecreate sudahAda=${::player.isInitialized} " +
                 "bypass=$currentBypassEnabled items=${if (::player.isInitialized) player.mediaItemCount else 0}"
         )
         val oldPlayer = if (forceRecreate && ::player.isInitialized) player else null
-        
+
         // Capture state dari player lama
-        val playlist = mutableListOf<androidx.media3.common.MediaItem>()
+        val playlist = mutableListOf<MediaItem>()
         val index: Int
         val position: Long
         val playWhenReady: Boolean
@@ -525,10 +557,6 @@ class MusicPlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
-                // Diagnostik: memastikan processor benar-benar masuk rantai.
-                // Format PCM_FLOAT pada AudioTrack BUKAN bukti — DefaultAudioSink
-                // memakai float karena setEnableFloatOutput(true), bukan karena
-                // processor ini aktif.
                 DiagLog.i(
                     "HoshiService",
                     "buildAudioSink: dspProcessor=${dspProcessor != null} " +
@@ -543,62 +571,33 @@ class MusicPlaybackService : MediaSessionService() {
             }
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
 
-        @Suppress("WrongConstant")
-        val audioAttributes = if (currentBypassEnabled) {
-            // [Issue 12]: Boutique Bypass Path — HANYA MEMINTA platform lewat
-            // USAGE_GAME + FLAG_AUDIBILITY_ENFORCED. Android tidak menjamin DSP
-            // vendor (SKTune/Dolby/efek OEM) mengabaikannya; pada sebagian OEM
-            // efek tetap menempel ke session meski flag ini aktif. Verified di
-            // vivo/iQOO (Android 15, SDK 35): efek OEM tetap enabled. Jangan
-            // menyebut ini bypass yang terverifikasi.
-            AudioAttributes.Builder()
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .setUsage(C.USAGE_GAME)
-                .setFlags(C.FLAG_AUDIBILITY_ENFORCED)
-                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
-                .setIsContentSpatialized(true)
-                .build()
-        } else {
-            // [V28]: Standard High-Compatibility Path
-            // Best for MP3/AAC and standard hardware paths
-            AudioAttributes.Builder()
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .setUsage(C.USAGE_MEDIA)
-                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
-                .setIsContentSpatialized(true)
-                .build()
-        }
+        val audioAttributes = buildAudioAttributes()
 
         player = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
-            // [A7] enablePerStreamMediaProgression(true) dan LoadControl
-            // 10s/60s sudah DIUJI dan DIKEMBALIKAN. Keduanya tidak
-            // menghentikan badai play/pause (tetap ~4 siklus/detik,
-            // bufferingEvents tetap naik). Alasannya keduanya tidak menyentuh
-            // penyebab: yang macet bukan undersupply dan bukan transisi item,
-            // melainkan kendali internal media3 saat AudioProcessor pengguna
-            // ada di rantai. Bukti lengkap di files/hoshi_diag.log.
             .build()
 
         player.addListener(playerListener)
         player.addAnalyticsListener(dspAnalyticsListener)
-        
+
         // Restore state
         if (playlist.isNotEmpty()) {
-            player.setMediaItems(playlist)
-            if (index != C.INDEX_UNSET) {
-                player.prepare()
-                player.seekTo(index, position)
+            if (index != C.INDEX_UNSET && index in playlist.indices) {
+                val safePos = if (position != C.TIME_UNSET) position.coerceAtLeast(0L) else 0L
+                player.setMediaItems(playlist, index, safePos)
+            } else {
+                player.setMediaItems(playlist)
             }
             player.repeatMode = repeatMode
             player.shuffleModeEnabled = shuffleMode
             player.playWhenReady = playWhenReady
+            player.prepare()
         } else {
             stateStore.restore(player)
         }
 
-        // [A6] Trigger metadata enrichment for the current item to ensure artwork 
+        // [A6] Trigger metadata enrichment for the current item to ensure artwork
         // appears in system UI immediately after creation or recreation.
         player.currentMediaItem?.let { enrichMetadata(it) }
 
@@ -631,13 +630,15 @@ class MusicPlaybackService : MediaSessionService() {
         }
         handler.removeCallbacks(savePositionTask)
         serviceScope.cancel()
-        
+
         if (::player.isInitialized) {
             stateStore.save(player)
             player.removeListener(playerListener)
-            player.release()
         }
         if (::mediaSession.isInitialized) mediaSession.release()
+        if (::player.isInitialized) {
+            player.release()
+        }
         dspProcessor?.release()
         dspProcessor = null
         super.onDestroy()
@@ -645,28 +646,8 @@ class MusicPlaybackService : MediaSessionService() {
 
     private companion object {
         const val SAVE_INTERVAL_MS = 5_000L
-
-  /**
-   * Interval heartbeat telemetri DSP.
-   *
-   * 3 detik cukup: `curAirBoostDb` dan turunan preset lain dihaluskan dengan
-   * koefisien 0,05 per 1024 frame, jadi sudah mencapai nilai steady dalam
-   * beberapa detik setelah preset berganti.
-   */
-  const val TELEMETRY_HEARTBEAT_MS = 3_000L
-
-        /**
-         * [A7-FREEZE] Batas build ulang rantai audio sebelum menyerah.
-         * Setelah ini playback dihentikan, daripada rebuild AudioTrack
-         * tanpa henti — yang justru lebih buruk untuk baterai dan mixer.
-         */
+        const val TELEMETRY_HEARTBEAT_MS = 3_000L
         const val MAX_DSP_RECOVERY_ATTEMPTS = 3
-
-        /**
-         * [A7-FREEZE] Durasi pemutaran sehat yang mereset penghitung rebuild.
-         * Harus jauh lebih panjang dari "~1 detik yang didapat setelah
-         * rebuild", kalau tidak batasnya tidak akan pernah tercapai.
-         */
         const val HEALTHY_RESET_NS = 60_000_000_000L
     }
 }

@@ -29,7 +29,7 @@ class PlaylistFileRepository(private val context: Context) {
 
             val byStableId = songs.associateBy(Song::stableId)
             val byFileName = songs.groupBy { it.displayName.lowercase() }
-            val byPortablePath = songs.associateBy { portablePath(it).lowercase() }
+            val byPortablePath = songs.associateBy { portablePath(it).trimStart('/').lowercase() }
             var unmatched = 0
             val resolved = entries.mapNotNull { rawEntry ->
                 val decoded = Uri.decode(rawEntry)
@@ -37,11 +37,19 @@ class PlaylistFileRepository(private val context: Context) {
                     .replace('\\', '/')
                     .trim()
                 val direct = byStableId[decoded]
-                val pathMatch = byPortablePath[decoded.trimStart('/').lowercase()]
-                    ?: byPortablePath.entries.firstOrNull { (path, _) ->
-                        decoded.lowercase().endsWith(path)
-                    }?.value
-                val nameMatch = byFileName[decoded.substringAfterLast('/').lowercase()]?.singleOrNull()
+                val lowerPath = decoded.trimStart('/').lowercase()
+                var pathMatch = if (direct == null) byPortablePath[lowerPath] else null
+                if (direct == null && pathMatch == null) {
+                    var slashIdx = lowerPath.indexOf('/')
+                    while (slashIdx != -1) {
+                        pathMatch = byPortablePath[lowerPath.substring(slashIdx + 1)]
+                        if (pathMatch != null) break
+                        slashIdx = lowerPath.indexOf('/', slashIdx + 1)
+                    }
+                }
+                val nameMatch = if (direct == null && pathMatch == null) {
+                    byFileName[lowerPath.substringAfterLast('/')]?.singleOrNull()
+                } else null
                 (direct ?: pathMatch ?: nameMatch)?.stableId.also {
                     if (it == null) unmatched += 1
                 }

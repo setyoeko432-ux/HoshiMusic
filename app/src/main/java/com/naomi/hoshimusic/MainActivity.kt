@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,10 +25,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.naomi.hoshimusic.data.LocalPlaylist
+import com.naomi.hoshimusic.data.PeqBand
+import com.naomi.hoshimusic.data.PeqProfile
 import com.naomi.hoshimusic.ui.HoshiMusicApp
 import com.naomi.hoshimusic.ui.LibraryViewModel
 import com.naomi.hoshimusic.ui.PlaybackViewModel
 import com.naomi.hoshimusic.ui.theme.HoshiMusicTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     private val libraryViewModel by viewModels<LibraryViewModel> {
@@ -41,19 +46,60 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+            val themeConfig by remember(playbackViewModel) {
+                playbackViewModel.uiState
+                    .map { RootThemeConfig(it.appTheme, it.dynamicColorEnabled) }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(
+                initialValue = playbackViewModel.uiState.value.let {
+                    RootThemeConfig(it.appTheme, it.dynamicColorEnabled)
+                }
+            )
+
             HoshiMusicTheme(
-                darkTheme = when (playbackState.appTheme) {
+                darkTheme = when (themeConfig.appTheme) {
                     1 -> false
                     2 -> true
                     else -> androidx.compose.foundation.isSystemInDarkTheme()
                 },
-                dynamicColor = playbackState.dynamicColorEnabled,
+                dynamicColor = themeConfig.dynamicColorEnabled,
             ) {
+                val appPlaybackConfig by remember(playbackViewModel) {
+                    playbackViewModel.uiState
+                        .map {
+                            RootAppPlaybackConfig(
+                                translationMode = it.translationMode,
+                                btGuardMode = it.btGuardMode,
+                                ambienceEnabled = it.ambienceEnabled,
+                                preampDb = it.preampDb,
+                                spatialAudioEnabled = it.spatialAudioEnabled,
+                                spatialAudioPreset = it.spatialAudioPreset,
+                                peqProfiles = it.peqProfiles,
+                                activePeqProfileId = it.activePeqProfileId,
+                                routeProfiles = it.routeProfiles,
+                            )
+                        }
+                        .distinctUntilChanged()
+                }.collectAsStateWithLifecycle(
+                    initialValue = playbackViewModel.uiState.value.let {
+                        RootAppPlaybackConfig(
+                            translationMode = it.translationMode,
+                            btGuardMode = it.btGuardMode,
+                            ambienceEnabled = it.ambienceEnabled,
+                            preampDb = it.preampDb,
+                            spatialAudioEnabled = it.spatialAudioEnabled,
+                            spatialAudioPreset = it.spatialAudioPreset,
+                            peqProfiles = it.peqProfiles,
+                            activePeqProfileId = it.activePeqProfileId,
+                            routeProfiles = it.routeProfiles,
+                        )
+                    }
+                )
+
                 var hasAudioPermission by remember { mutableStateOf(hasAudioPermission()) }
                 var hasBluetoothPermission by remember { mutableStateOf(hasBluetoothConnectPermission()) }
                 var pendingExport by remember { mutableStateOf<LocalPlaylist?>(null) }
-                
+
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions(),
                 ) { results ->
@@ -85,11 +131,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // BT Clarity Guard: best-effort via device name if permission denied.
-                val btPermissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission(),
-                ) { }
-
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -106,13 +147,39 @@ class MainActivity : ComponentActivity() {
                 val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
                 LaunchedEffect(libraryState.songs) { playbackViewModel.updateLibrary(libraryState.songs) }
 
+                val onRequestPermission = remember(permissionLauncher) {
+                    { permissionLauncher.launch(requiredPermissions()) }
+                }
+                val onRequestBluetoothPermission = remember(permissionLauncher) {
+                    { permissionLauncher.launch(bluetoothPermissions()) }
+                }
+                val onImportPlaylist = remember(importPlaylistLauncher) {
+                    { importPlaylistLauncher.launch(M3U_MIME_TYPES) }
+                }
+                val onExportPlaylist = remember(exportPlaylistLauncher) {
+                    { playlist: LocalPlaylist ->
+                        pendingExport = playlist
+                        val safeName = playlist.name.replace(INVALID_FILENAME_REGEX, "_")
+                        exportPlaylistLauncher.launch("$safeName.m3u8")
+                    }
+                }
+                val onSelectMusicFolder = remember(musicFolderLauncher) {
+                    { musicFolderLauncher.launch(null) }
+                }
+                val onSavePeqProfile = remember(playbackViewModel) {
+                    { b: List<PeqBand>, p: Float, n: String ->
+                        playbackViewModel.savePeqProfile(null, b, p, n)
+                        Unit
+                    }
+                }
+
                 HoshiMusicApp(
                     hasAudioPermission = hasAudioPermission,
                     hasBluetoothPermission = hasBluetoothPermission,
                     libraryState = libraryState,
                     playbackViewModel = playbackViewModel,
-                    onRequestPermission = { permissionLauncher.launch(requiredPermissions()) },
-                    onRequestBluetoothPermission = { permissionLauncher.launch(bluetoothPermissions()) },
+                    onRequestPermission = onRequestPermission,
+                    onRequestBluetoothPermission = onRequestBluetoothPermission,
                     onRefresh = libraryViewModel::refresh,
                     onQueryChange = libraryViewModel::updateQuery,
                     onToggleFavorite = libraryViewModel::toggleFavorite,
@@ -120,22 +187,11 @@ class MainActivity : ComponentActivity() {
                     onCreatePlaylist = libraryViewModel::createPlaylist,
                     onDeletePlaylist = libraryViewModel::deletePlaylist,
                     onAddSongToPlaylist = libraryViewModel::addSongToPlaylist,
+                    onAddSongsToPlaylist = libraryViewModel::addSongsToPlaylist,
+                    onRenamePlaylist = libraryViewModel::renamePlaylist,
                     onRemoveSongFromPlaylist = libraryViewModel::removeSongFromPlaylist,
-                    onImportPlaylist = {
-                        importPlaylistLauncher.launch(
-                            arrayOf(
-                                "audio/x-mpegurl",
-                                "audio/mpegurl",
-                                "application/vnd.apple.mpegurl",
-                                "text/plain",
-                            )
-                        )
-                    },
-                    onExportPlaylist = { playlist ->
-                        pendingExport = playlist
-                        val safeName = playlist.name.replace(Regex("[\\/:*?\"<>|]"), "_")
-                        exportPlaylistLauncher.launch("$safeName.m3u8")
-                    },
+                    onImportPlaylist = onImportPlaylist,
+                    onExportPlaylist = onExportPlaylist,
                     onSaveQueue = libraryViewModel::saveQueue,
                     onDeleteSavedQueue = libraryViewModel::deleteSavedQueue,
                     onNoticeShown = libraryViewModel::clearNotice,
@@ -146,8 +202,8 @@ class MainActivity : ComponentActivity() {
                     onSetAppTheme = playbackViewModel::setAppTheme,
                     onSetRomanizationEnabled = playbackViewModel::setRomanizationEnabled,
                     onSetTranslationMode = playbackViewModel::setTranslationMode,
-                    translationMode = playbackState.translationMode,
-                    onSelectMusicFolder = { musicFolderLauncher.launch(null) },
+                    translationMode = appPlaybackConfig.translationMode,
+                    onSelectMusicFolder = onSelectMusicFolder,
                     onSetFilterShortTracks = libraryViewModel::setFilterShortTracks,
                     onPlaySongs = playbackViewModel::playSongs,
                     onPlayNext = playbackViewModel::playNext,
@@ -167,22 +223,22 @@ class MainActivity : ComponentActivity() {
                     onSelectDspPreset = playbackViewModel::setDspPreset,
                     onSaveCustomDspPreset = playbackViewModel::saveCustomDspPreset,
                     onDeleteCustomDspPreset = playbackViewModel::deleteCustomDspPreset,
-                    btGuardMode = playbackState.btGuardMode,
+                    btGuardMode = appPlaybackConfig.btGuardMode,
                     onSelectBtGuardMode = playbackViewModel::setBtGuardMode,
-                    ambienceEnabled = playbackState.ambienceEnabled,
+                    ambienceEnabled = appPlaybackConfig.ambienceEnabled,
                     onToggleAmbience = playbackViewModel::setAmbienceEnabled,
-                    preampDb = playbackState.preampDb,
+                    preampDb = appPlaybackConfig.preampDb,
                     onSetPreampDb = playbackViewModel::setPreampDb,
-                    spatialAudioEnabled = playbackState.spatialAudioEnabled,
+                    spatialAudioEnabled = appPlaybackConfig.spatialAudioEnabled,
                     onToggleSpatialAudio = playbackViewModel::setSpatialAudioEnabled,
-                    spatialAudioPreset = playbackState.spatialAudioPreset,
+                    spatialAudioPreset = appPlaybackConfig.spatialAudioPreset,
                     onSelectSpatialAudioPreset = playbackViewModel::setSpatialAudioPreset,
-                    peqProfiles = playbackState.peqProfiles,
-                    activePeqProfileId = playbackState.activePeqProfileId,
+                    peqProfiles = appPlaybackConfig.peqProfiles,
+                    activePeqProfileId = appPlaybackConfig.activePeqProfileId,
                     onSelectPeqProfile = playbackViewModel::setActivePeqProfile,
-                    onSavePeqProfile = { b, p, n -> playbackViewModel.savePeqProfile(null, b, p, n) },
+                    onSavePeqProfile = onSavePeqProfile,
                     onDeletePeqProfile = playbackViewModel::deletePeqProfile,
-                    routeProfiles = playbackState.routeProfiles,
+                    routeProfiles = appPlaybackConfig.routeProfiles,
                     onClearRouteProfiles = playbackViewModel::clearRouteProfiles,
                 )
             }
@@ -218,4 +274,33 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.BLUETOOTH_CONNECT)
         }
     }.toTypedArray()
+
+    private companion object {
+        val INVALID_FILENAME_REGEX = Regex("[\\\\/:*?\"<>|]")
+        val M3U_MIME_TYPES = arrayOf(
+            "audio/x-mpegurl",
+            "audio/mpegurl",
+            "application/vnd.apple.mpegurl",
+            "text/plain",
+        )
+    }
 }
+
+@Immutable
+private data class RootThemeConfig(
+    val appTheme: Int,
+    val dynamicColorEnabled: Boolean,
+)
+
+@Immutable
+private data class RootAppPlaybackConfig(
+    val translationMode: Boolean,
+    val btGuardMode: Int,
+    val ambienceEnabled: Boolean,
+    val preampDb: Float,
+    val spatialAudioEnabled: Boolean,
+    val spatialAudioPreset: Int,
+    val peqProfiles: List<PeqProfile>,
+    val activePeqProfileId: String,
+    val routeProfiles: Map<String, String>,
+)

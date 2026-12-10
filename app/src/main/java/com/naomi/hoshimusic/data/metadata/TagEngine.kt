@@ -36,6 +36,8 @@ internal object TagEngine {
     // [V31]: Metadata engine version for cache invalidation
     const val VERSION = 3
 
+    private val REPLAY_GAIN_FLOAT_REGEX = Regex("([+\\-]?\\d+(?:[.,]\\d+)?)")
+
     data class RichTags(
         val status: ScanStatus,
         val failureReason: String? = null,
@@ -170,17 +172,66 @@ internal object TagEngine {
                 runCatching { header?.bitsPerSample }.getOrNull()
             ),
             channels = MetadataSanitizer.sanitizeChannels(
-                runCatching { header?.channels }.getOrNull()?.toIntOrNull()
+                parseChannels(runCatching { header?.channels }.getOrNull())
             ),
             bitrateBps = MetadataSanitizer.sanitizeBitrateBps(
-                runCatching { header?.bitRate }.getOrNull()?.trim()?.toIntOrNull()?.let { it * 1000 }
+                parseBitrateBps(runCatching { header?.bitRate }.getOrNull())
             ),
-            durationMs = runCatching { header?.trackLength?.toLong()?.let { it * 1000 } }.getOrNull(),
-            replayGainTrack = readTxxx(tag, "REPLAYGAIN_TRACK_GAIN")?.replace(',', '.')?.toFloatOrNull(),
-            replayGainAlbum = readTxxx(tag, "REPLAYGAIN_ALBUM_GAIN")?.replace(',', '.')?.toFloatOrNull(),
-            replayGainPeak = (readTxxx(tag, "REPLAYGAIN_TRACK_PEAK") ?: readTxxx(tag, "REPLAYGAIN_ALBUM_PEAK"))
-                ?.replace(',', '.')?.toFloatOrNull()
+            durationMs = MetadataSanitizer.sanitizeDurationMs(
+                runCatching {
+                    val precise = header?.preciseTrackLength
+                    if (precise != null && precise.isFinite() && precise > 0.0) {
+                        (precise * 1000.0).toLong()
+                    } else {
+                        header?.trackLength?.takeIf { it > 0 }?.toLong()?.let { it * 1000L }
+                    }
+                }.getOrNull()
+            ),
+            replayGainTrack = parseReplayGainFloat(readReplayGainTag(tag, "REPLAYGAIN_TRACK_GAIN")),
+            replayGainAlbum = parseReplayGainFloat(readReplayGainTag(tag, "REPLAYGAIN_ALBUM_GAIN")),
+            replayGainPeak = parseReplayGainFloat(
+                readReplayGainTag(tag, "REPLAYGAIN_TRACK_PEAK")
+                    ?: readReplayGainTag(tag, "REPLAYGAIN_ALBUM_PEAK")
+            )
         )
+    }
+
+    /** Maps MP3 channel strings ("Joint Stereo", "Stereo", "Mono") as well as numeric strings. */
+    private fun parseChannels(raw: String?): Int? {
+        val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        s.toIntOrNull()?.let { return it }
+        return when (s.lowercase()) {
+            "mono", "single channel" -> 1
+            "stereo", "joint stereo", "dual channel" -> 2
+            else -> Regex("^(\\d+)").find(s)?.groupValues?.get(1)?.toIntOrNull()
+        }
+    }
+
+    /** Strips '~' prefix and ' kbps' suffix on VBR bitRate strings before converting to bps. */
+    private fun parseBitrateBps(raw: String?): Int? {
+        val cleaned = raw?.trim()
+            ?.removePrefix("~")
+            ?.replace(Regex("(?i)\\s*kbps$"), "")
+            ?.trim()
+            ?: return null
+        val kbps = cleaned.toIntOrNull() ?: cleaned.toFloatOrNull()?.toInt() ?: return null
+        return kbps * 1000
+    }
+
+    /** Reads ReplayGain from ID3v2 TXXX or Vorbis/APE/MP4 tag fields. */
+    private fun readReplayGainTag(tag: Tag?, key: String): String? {
+        if (tag == null) return null
+        readTxxx(tag, key)?.let { return it }
+        runCatching { tag.getFirst(key) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        runCatching { tag.getFirst(key.lowercase()) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        return runCatching { tag.getFirst("----:com.apple.iTunes:$key") }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    /** Extracts float from ReplayGain strings like "-6.52 dB" or "+1,20 dB". */
+    private fun parseReplayGainFloat(raw: String?): Float? {
+        val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val match = REPLAY_GAIN_FLOAT_REGEX.find(s)?.groupValues?.get(1) ?: return null
+        return match.replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }
     }
 
     /** BPM tags arrive as "128", "128.5" or even "128 bpm". */
@@ -213,7 +264,7 @@ internal object TagEngine {
         val native = allValues(tag, key).flatMap { splitNul(it) }
 
         return (fromTxxx + native)
-            .map { it.trim() }
+            .mapNotNull { repaired(it.trim())?.trim() }
             .filter { it.isNotEmpty() }
             .distinctBy { it.lowercase() }
     }

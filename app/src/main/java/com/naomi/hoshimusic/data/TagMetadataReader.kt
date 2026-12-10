@@ -65,17 +65,12 @@ object TagMetadataReader {
         }
     }
 
-    /** Same descriptor-aliasing strategy as AudioMetadataReader, size-guarded. */
+    /** Same descriptor-aliasing strategy as AudioMetadataReader, size-guarded on temp copy only. */
     private fun resolveFile(context: Context, uri: Uri): SourceFile? {
-        // 1) Descriptor aliasing (no copy at all).
+        // 1) Descriptor aliasing (zero-copy; no size limit needed).
         try {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r")
             if (pfd != null) {
-                if (pfd.statSize > TEMP_COPY_LIMIT_BYTES) {
-                    Log.w(TAG, "Skip tagging: file too large (${pfd.statSize} bytes)")
-                    pfd.close()
-                    return null
-                }
                 return SourceFile(File("/proc/self/fd/${pfd.fd}"), pfd = pfd)
             }
         } catch (_: Exception) {
@@ -83,18 +78,22 @@ object TagMetadataReader {
         }
 
         // 2) Bounded cache copy for SAF-only providers.
-        val extension = "audio" // Use generic audio extension if we can't get it cheaply
-        val tmp = File(context.cacheDir, "tag_tmp_${System.currentTimeMillis()}.$extension")
+        var tmp: File? = null
         return try {
+            val file = File.createTempFile("tag_tmp_", ".audio", context.cacheDir)
+            tmp = file
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(tmp).use { output -> 
+                FileOutputStream(file).use { output ->
                     // Active byte-count limit during copy
                     input.copyLimited(output, TEMP_COPY_LIMIT_BYTES)
                 }
-            } ?: run { tmp.delete(); return null }
-            SourceFile(tmp, isTemp = true)
+            } ?: run {
+                file.delete()
+                return null
+            }
+            SourceFile(file, isTemp = true)
         } catch (e: Exception) {
-            tmp.delete()
+            tmp?.delete()
             null
         }
     }

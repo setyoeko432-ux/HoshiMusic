@@ -34,7 +34,21 @@ class PcmFormatConverter {
 
     fun reset() {
         carry.clear()
-        directBuffer = ByteBuffer.allocate(0).order(ByteOrder.nativeOrder())
+        directBuffer.clear()
+    }
+
+    /**
+     * Simpan sisa byte sub-frame (< 1 frame stereo) ke [carry] agar
+     * [input] terkonsumsi penuh tanpa membuat pipeline Media3 macet.
+     */
+    fun stashCarry(input: ByteBuffer) {
+        if (input.hasRemaining() && carry.hasRemaining()) {
+            val toCarry = minOf(input.remaining(), carry.remaining())
+            val originalLimit = input.limit()
+            input.limit(input.position() + toCarry)
+            carry.put(input)
+            input.limit(originalLimit)
+        }
     }
 
     /**
@@ -96,11 +110,12 @@ class PcmFormatConverter {
     /** Salin float stereo mentah, tanpa konversi. */
     fun encodeFloat(direct: ByteBuffer, output: ByteBuffer, bytes: Int) {
         direct.flip()
-        val end = minOf(bytes, direct.remaining())
-        var moved = 0
-        while (moved < end) {
+        val end = minOf(bytes, direct.remaining(), output.remaining())
+        if (end > 0) {
+            val originalLimit = direct.limit()
+            direct.limit(direct.position() + end)
             output.put(direct)
-            moved += 4
+            direct.limit(originalLimit)
         }
     }
 
@@ -135,7 +150,7 @@ class PcmFormatConverter {
                 directBuffer.putFloat((((hi shl 8) or lo).toShort()) / 32768f)
                 written++
             }
-            carry.clear()
+            carry.compact()
         }
 
         while (written < targetSamples && input.remaining() >= 2) {
@@ -144,30 +159,12 @@ class PcmFormatConverter {
         }
 
         // Simpan sisa ganjil untuk panggilan berikutnya.
-        //
-        // [DEFECT 4] `carry.position()` adalah penanda jumlah byte tertunda
-        // (dibaca `carryBytes`, dan jadi penanda di `framesAvailable`).
-        // Versi lama menulis `put` -> `flip` -> `get` -> `clear`: `put`
-        // sebenarnya sudah mengisi position dengan jumlah byte sisa, tapi
-        // `flip()` mengembalikannya ke 0 lalu `clear()` membuang sisa itu.
-        // Akibatnya `carryBytes` permanen 0, cabang
-        // `if (carry.position() > 0)` di `decode16Bit` jadi kode mati, dan
-        // setiap batas buffer yang tidak jatuh di batas frame stereo
-        // MEMBUANG 1-3 byte dari stream.
-        //
-        // Dua gejala: (1) byte-stream desync — tiap sample berikutnya
-        // bergeser, menghasilkan dengung frekuensi tinggi yang menutupi
-        // perbedaan DSP apa pun yang sedang dicoba didengarkan; (2) karena
-        // `directBuffer` jadi kurang dari `frames * 2` float, `encode16Bit`
-        // tetap menulis buffer keluaran sepanjang `frames * 4` byte dan
-        // `replaceOutputBuffer` mengisinya nol -> klik/dropout berkala.
-        //
-        // `clear()` lalu `put()` (bukan `put()` lalu `flip()`) karena yang
-        // dibutuhkan di sini murni menulis ulang position sebagai penanda,
-        // tanpa menyentuh limit.
-        if (input.hasRemaining()) {
-            carry.clear()
+        if (input.hasRemaining() && carry.hasRemaining()) {
+            val toCarry = minOf(input.remaining(), carry.remaining())
+            val originalLimit = input.limit()
+            input.limit(input.position() + toCarry)
             carry.put(input)
+            input.limit(originalLimit)
         }
     }
 

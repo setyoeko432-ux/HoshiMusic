@@ -1,11 +1,10 @@
 package com.naomi.hoshimusic.ui.player
 
-import android.os.Build
 import android.content.res.Configuration
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -14,10 +13,10 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -33,15 +32,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.naomi.hoshimusic.data.LyricDisplayMode
 import com.naomi.hoshimusic.data.Song
+import com.naomi.hoshimusic.ui.LocalLowDeviceMode
 import com.naomi.hoshimusic.ui.PlaybackViewModel
 import com.naomi.hoshimusic.ui.TechnicalInfoSheet
 import com.naomi.hoshimusic.ui.motion.AppMotion
+import com.naomi.hoshimusic.ui.rememberIsLowSpec
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @androidx.media3.common.util.UnstableApi
@@ -79,15 +81,34 @@ internal fun NowPlayingScreen(
     val positionState = viewModel.positionMsFlow.collectAsStateWithLifecycle()
 
     var activeSheet by rememberSaveable { mutableStateOf<PlayerSheet?>(null) }
-    
+
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val shouldUseDualPane = isLandscape && landscapeDualPaneEnabled
-    
-    val nestedScrollConnection = remember {
+
+    LaunchedEffect(isLandscape, activeSheet) {
+        if (isLandscape && activeSheet == PlayerSheet.Queue) {
+            activeSheet = null
+        }
+    }
+
+    val density = LocalDensity.current
+    val queueNestedScrollThresholdPx = remember(density) { with(density) { 16.dp.toPx() } }
+    val queueDragThresholdPx = remember(density) { with(density) { 6.dp.toPx() } }
+
+    val nestedScrollConnection = remember(queueNestedScrollThresholdPx) {
         object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if ((available.y < -40f) && !isLyricsMode && (activeSheet == null)) {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (
+                    source == NestedScrollSource.UserInput &&
+                    available.y < -queueNestedScrollThresholdPx &&
+                    !isLyricsMode &&
+                    activeSheet == null
+                ) {
                     activeSheet = PlayerSheet.Queue
                     return Offset(0f, available.y)
                 }
@@ -115,10 +136,10 @@ internal fun NowPlayingScreen(
 
     Box(
         modifier = containerModifier
-            .pointerInput(isLyricsMode) {
+            .pointerInput(isLyricsMode, queueDragThresholdPx) {
                 if (!isLyricsMode) {
                     detectVerticalDragGestures { change, dragAmount ->
-                        if (activeSheet == null && dragAmount < -15f) {
+                        if (activeSheet == null && dragAmount < -queueDragThresholdPx) {
                             activeSheet = PlayerSheet.Queue
                             change.consume()
                         }
@@ -129,18 +150,23 @@ internal fun NowPlayingScreen(
         val scrimBrush = remember {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color.Black.copy(alpha = 0.55f), 
+                    Color.Black.copy(alpha = 0.55f),
                     Color.Black.copy(alpha = 0.85f)
                 )
             )
         }
 
         val context = LocalContext.current
-        val artworkRequest = remember(state.artworkUri) {
+        val isLowDevice = LocalLowDeviceMode.current
+        val isLowSpec = rememberIsLowSpec()
+        val supportsRenderBlur = Build.VERSION.SDK_INT >= 31 && !isLowSpec
+        val blurSourcePx = if (supportsRenderBlur) 160 else 24
+
+        val artworkRequest = remember(context, state.artworkUri, blurSourcePx) {
             ImageRequest.Builder(context)
                 .data(state.artworkUri)
                 // Background akan di-blur 36.dp; ukuran 160px jauh lebih ringan di GPU/RenderThread
-                .size(160)
+                .size(blurSourcePx)
                 .precision(coil.size.Precision.INEXACT)
                 .allowHardware(true)
                 .crossfade(400)
@@ -153,18 +179,21 @@ internal fun NowPlayingScreen(
             label = "sheetDim"
         )
 
+        val surfaceContainerHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+        val fallbackGradient = remember(surfaceContainerHigh) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Black,
+                    surfaceContainerHigh
+                )
+            )
+        }
+
         // [A8] Solid gradient background to prevent transparency flashes during transitions
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black,
-                            androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                    )
-                )
+                .background(fallbackGradient)
         )
 
         AsyncImage(
@@ -174,7 +203,7 @@ internal fun NowPlayingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (Build.VERSION.SDK_INT >= 31)
+                    if (supportsRenderBlur)
                         Modifier.blur(36.dp, BlurredEdgeTreatment.Unbounded)
                     else Modifier
                 )
@@ -188,12 +217,18 @@ internal fun NowPlayingScreen(
         )
 
         if (shouldUseDualPane) {
-            Row(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            ) {
                 Box(modifier = Modifier.weight(0.4f).fillMaxHeight()) {
                     AnimatedContent(
                         targetState = isLyricsMode,
                         transitionSpec = {
-                            if (targetState) {
+                            if (isLowDevice) {
+                                fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+                            } else if (targetState) {
                                 (slideInVertically(spring(stiffness = 500f)) { it / 3 } + fadeIn(tween(350))) togetherWith fadeOut(tween(250))
                             } else {
                                 fadeIn(tween(350)) togetherWith (slideOutVertically(spring(stiffness = 500f)) { it / 3 } + fadeOut(tween(250)))
@@ -240,7 +275,7 @@ internal fun NowPlayingScreen(
                         }
                     }
                 }
-                
+
                 Surface(
                     modifier = Modifier.weight(0.6f).fillMaxHeight(),
                     color = Color.Black.copy(alpha = 0.25f)
@@ -249,7 +284,13 @@ internal fun NowPlayingScreen(
                         entries = queueEntries,
                         currentIndex = state.currentQueueIndex,
                         onSelect = onSeekToQueueItem,
-                        modifier = Modifier.fillMaxSize().padding(end = WindowInsets.navigationBars.asPaddingValues().calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr))
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(
+                                WindowInsets.systemBars.only(
+                                    WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End
+                                )
+                            )
                     )
                 }
             }
@@ -257,7 +298,9 @@ internal fun NowPlayingScreen(
             AnimatedContent(
                 targetState = isLyricsMode,
                 transitionSpec = {
-                    if (targetState) {
+                    if (isLowDevice) {
+                        fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+                    } else if (targetState) {
                         (slideInVertically(spring(stiffness = 500f)) { it / 3 } + fadeIn(tween(350))) togetherWith fadeOut(tween(250))
                     } else {
                         fadeIn(tween(350)) togetherWith (slideOutVertically(spring(stiffness = 500f)) { it / 3 } + fadeOut(tween(250)))
@@ -307,6 +350,7 @@ internal fun NowPlayingScreen(
     }
 
     if (activeSheet != null && (!isLandscape || activeSheet != PlayerSheet.Queue)) {
+        val screenHeight = configuration.screenHeightDp.dp
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
             containerColor = Color.Transparent,
@@ -317,7 +361,8 @@ internal fun NowPlayingScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 400.dp)
+                    .heightIn(max = screenHeight * 0.85f)
+                    .displayCutoutPadding()
                     .navigationBarsPadding(), // [9b] Padding navigasi di level Surface
                 color = Color.Black.copy(alpha = 0.45f), // HUD style: sedikit lebih pekat untuk kontras teks putih
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) // [9a] Sudut membulat modern

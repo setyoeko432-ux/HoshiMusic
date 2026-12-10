@@ -1,6 +1,7 @@
 package com.naomi.hoshimusic.playback.dsp
 
 import com.naomi.hoshimusic.util.DiagLog
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * [DIAG] Instrumen pengukuran rantai DSP — DIMISAKHKAN dari jalur audio.
@@ -40,8 +41,7 @@ class DspDiagnostics(private val tag: String) {
 
     // ---------------------------------------------------------------- freeze
 
-    @Volatile
-    private var framesAtLastPoll = 0L
+    private val framesAtLastPoll = AtomicLong(0L)
 
     /** Nilai `framesAtLastPoll` pada polling sebelumnya, untuk deteksi progres. */
     @Volatile
@@ -75,7 +75,7 @@ class DspDiagnostics(private val tag: String) {
      * "frame macet di 882".
      */
     fun onBufferProcessed(frames: Long) {
-        framesAtLastPoll += frames
+        framesAtLastPoll.addAndGet(frames)
     }
 
     /**
@@ -99,7 +99,7 @@ class DspDiagnostics(private val tag: String) {
      * menerima input lagi, bukan penyebabnya.
      */
     fun checkFrozen(nowNs: Long, freezeThresholdNs: Long = DEFAULT_FREEZE_THRESHOLD_NS): Boolean {
-        val current = framesAtLastPoll
+        val current = framesAtLastPoll.get()
         if (current == 0L) {
             frozenSinceNs = 0L
             lastObservedFrames = 0L
@@ -135,7 +135,7 @@ class DspDiagnostics(private val tag: String) {
     }
 
     fun resetFreezeState() {
-        framesAtLastPoll = 0L
+        framesAtLastPoll.set(0L)
         lastObservedFrames = 0L
         frozenSinceNs = 0L
         isFrozen = false

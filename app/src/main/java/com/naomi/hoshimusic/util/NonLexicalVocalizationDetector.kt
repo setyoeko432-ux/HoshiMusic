@@ -42,7 +42,7 @@ object NonLexicalVocalizationDetector {
     private val AD_LIB_UNITS = setOf("la", "na", "da", "ba", "ra", "ya", "wa", "sha", "cha", "doo", "fa")
 
     /** Elongasi vokal/nasal, mis. "aaaah", "ooooh", "mmmmm", "hmmmm". */
-    private val ELONGATED_VOWEL = Regex("^(a+h?|o+h?|e+h?|u+h?|m+|n+|h+m*|w+o+h?)$")
+    private val ELONGATED_VOWEL = Regex("^(a{2,}h?|o{2,}h?|e{2,}h?|u{2,}h?|m{2,}|n{2,}|h+m+|h{2,}|w+o{2,}h?)$")
 
     private val CLEAN_REGEX = Regex("[~\\-_.,!?()\\[\\]\"'’]")
     private val WHITESPACE_REGEX = Regex("\\s+")

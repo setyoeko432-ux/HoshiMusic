@@ -13,8 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-
 import com.naomi.hoshimusic.domain.MusicGroup
 
 @Composable
@@ -48,6 +48,7 @@ internal fun FolderScreen(
         }
     }
     if (showHidden) {
+        val sortedHiddenFolders = remember(hiddenFolders) { hiddenFolders.sorted() }
         AlertDialog(
             onDismissRequest = { showHidden = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -56,12 +57,13 @@ internal fun FolderScreen(
             title = { Text("Folder tersembunyi") },
             text = {
                 LazyColumn {
-                    items(hiddenFolders.sorted()) { folder ->
+                    items(sortedHiddenFolders, key = { it }, contentType = { "hidden_folder" }) { folder ->
                         Row(
                             Modifier.fillMaxWidth().clickable { onToggleHiddenFolder(folder) }.padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(folder, modifier = Modifier.weight(1f), maxLines = 2, color = MaterialTheme.colorScheme.onSurface)
+                            Text(folder, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.width(12.dp))
                             Icon(Icons.Rounded.Restore, contentDescription = "Tampilkan kembali", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }

@@ -7,12 +7,14 @@ import android.media.AudioManager
 import android.media.AudioMixerAttributes
 import android.media.AudioTrack
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.AuxEffectInfo
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.AudioSink.InitializationException
 import androidx.media3.exoplayer.audio.AudioSink.WriteException
@@ -122,8 +124,15 @@ class HoshiAudioSink(
         .setAudioOutputProvider(outputProvider)
         .build()
 
+    @Volatile
+    private var lastAppliedPreferredDeviceId: Int? = Int.MIN_VALUE
+
     fun updateRouting(device: AudioDeviceInfo?) {
+        val nextId = device?.id
+        if (lastAppliedPreferredDeviceId == nextId) return
+        lastAppliedPreferredDeviceId = nextId
         DiagLog.d("HoshiAudioSink", "Updating preferred device: ${device?.productName ?: "Default"}")
+        outputProvider.updatePreferredDevice(device)
         delegate.setPreferredDevice(device)
     }
 
@@ -139,7 +148,17 @@ class HoshiAudioSink(
     
     override fun getFormatSupport(format: Format): Int = delegate.getFormatSupport(format)
     
-    override fun getFormatOffloadSupport(format: Format) = delegate.getFormatOffloadSupport(format)
+    private val isDspActiveForOffload: Boolean
+        get() = !DSP_EXPERIMENT_NO_PROCESSOR &&
+            dspProcessor?.boutiqueBypassActive != true &&
+            (dspProcessor?.isActuallyProcessing == true || dspProcessor?.isActive() == true)
+
+    override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport {
+        if (isDspActiveForOffload) {
+            return AudioOffloadSupport.DEFAULT_UNSUPPORTED
+        }
+        return delegate.getFormatOffloadSupport(format)
+    }
     
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long = delegate.getCurrentPositionUs(sourceEnded)
     
@@ -173,11 +192,19 @@ class HoshiAudioSink(
     }
 
     override fun flush() {
-        trace("flush"); delegate.flush()
+        trace("flush")
+        sawEndOfStream = false
+        framesSubmitted = 0L
+        lastBufferElapsedMs = 0L
+        delegate.flush()
     }
 
     override fun reset() {
-        trace("reset"); delegate.reset()
+        trace("reset")
+        sawEndOfStream = false
+        framesSubmitted = 0L
+        lastBufferElapsedMs = 0L
+        delegate.reset()
     }
 
     override fun setVolume(volume: Float) {
@@ -196,6 +223,7 @@ class HoshiAudioSink(
          * lebih ketat daripada toleransi yang sudah dipakai media3.
          */
         const val PENDING_DATA_FLOOR_MS = 100L
+        const val BLUETOOTH_PENDING_DATA_FLOOR_MS = 250L
 
         /**
          * [EXPERIMENT] Isolasi: true = processor DSP TIDAK dimasukkan ke rantai.
@@ -244,6 +272,7 @@ class HoshiAudioSink(
         if (handled && submittedBytes > 0) {
             // PCM 16-bit stereo: 2 kanal x 2 byte = 4 byte per frame.
             framesSubmitted += submittedBytes / PCM_16BIT_STEREO_FRAME_BYTES
+            lastBufferElapsedMs = SystemClock.elapsedRealtime()
         }
         return handled
     }
@@ -259,6 +288,9 @@ class HoshiAudioSink(
      */
     @Volatile
     private var framesSubmitted = 0L
+
+    @Volatile
+    private var lastBufferElapsedMs = 0L
 
     /**
      * [hasPendingData] Penanda bahwa renderer sudah memberi tahu tidak ada
@@ -311,28 +343,13 @@ class HoshiAudioSink(
      */
     override fun hasPendingData(): Boolean {
         if (delegate.hasPendingData()) return true
-
-        // [FIX-STARVED-TRACK] Gate sebenarnya ada di
-        // `MediaCodecAudioRenderer.isReady()`, yang HANYA bergantung pada
-        // pemanggilan ini:
-        //
-        //     boolean isReady = audioSink.hasPendingData();
-        //     ... grace period READY_GRACE_PERIOD_MS ...
-        //     return false;
-        //
-        // Bawaan media3 (`writtenFrames > currentPositionFrames`) wentar
-        // begitu play-head menyentuh posisi written. Dengan rantai DSP aktif
-        // itu terjadi pada 882 dari 22.050 frame, jadi track benar-benar
-        // KOSONG. Setelah grace period, isReady() false, renderer berhenti
-        // decode, tidak ada lagi buffer yang masuk, track tetap kosong.
-        // Deadlock tertutup: tidak ada exception, tidak ada log.
-        //
-        // Perbaikan: selama renderer belum menyatakan akhir stream, kita
-        // tetap bilang "ada data" supaya renderer terus decode dan mengisi
-        // track. `sawEndOfStream` dilepas oleh playToEndOfStream() dan
-        // buffer kosong, jadi `isEnded()` tetap bisa true di akhir trek dan
-        // playlist tetap lanjut.
-        return !sawEndOfStream
+        if (sawEndOfStream || framesSubmitted <= 0L) return false
+        val floorMs = if (outputProvider.isBluetoothRouteActive()) {
+            BLUETOOTH_PENDING_DATA_FLOOR_MS
+        } else {
+            PENDING_DATA_FLOOR_MS
+        }
+        return (SystemClock.elapsedRealtime() - lastBufferElapsedMs) < floorMs
     }
 
     
@@ -357,7 +374,10 @@ class HoshiAudioSink(
     
     override fun setAuxEffectInfo(auxEffectInfo: AuxEffectInfo) = delegate.setAuxEffectInfo(auxEffectInfo)
     
-    override fun setPreferredDevice(preferredDevice: AudioDeviceInfo?) = delegate.setPreferredDevice(preferredDevice)
+    override fun setPreferredDevice(preferredDevice: AudioDeviceInfo?) {
+        outputProvider.updatePreferredDevice(preferredDevice)
+        delegate.setPreferredDevice(preferredDevice)
+    }
     
     override fun setVirtualDeviceId(virtualDeviceId: Int) = delegate.setVirtualDeviceId(virtualDeviceId)
     
@@ -370,7 +390,10 @@ class HoshiAudioSink(
     override fun disableTunneling() = delegate.disableTunneling()
     
     @SuppressLint("NewApi")
-    override fun setOffloadMode(offloadMode: Int) = delegate.setOffloadMode(offloadMode)
+    override fun setOffloadMode(offloadMode: Int) {
+        val effectiveMode = if (isDspActiveForOffload) AudioSink.OFFLOAD_MODE_DISABLED else offloadMode
+        delegate.setOffloadMode(effectiveMode)
+    }
     
     @SuppressLint("NewApi")
     override fun setOffloadDelayPadding(delayFrames: Int, paddingFrames: Int) = delegate.setOffloadDelayPadding(delayFrames, paddingFrames)
@@ -442,10 +465,15 @@ private class HoshiAudioOutputProvider(
      */
     private val TARGET_PCM_BUFFER_DURATION_US = 0
     
+    private val mixerLock = Any()
+
     init {
         scope.launch {
             preferences.wiredBitPerfectPreferred.collectLatest { enabled ->
                 bitPerfectPreferredCache = enabled
+                if (Build.VERSION.SDK_INT >= 34) {
+                    syncMixerAttributes()
+                }
             }
         }
         scope.launch {
@@ -467,8 +495,37 @@ private class HoshiAudioOutputProvider(
     @Volatile
     private var appliedMixerAudioAttributes: android.media.AudioAttributes? = null
 
+    fun updatePreferredDevice(device: AudioDeviceInfo?) {
+        lastPreferredDevice = device
+        if (Build.VERSION.SDK_INT >= 34) {
+            syncMixerAttributes()
+        }
+    }
+
     fun updateAudioAttributes(audioAttributes: android.media.AudioAttributes) {
         currentPlatformAudioAttributes = audioAttributes
+        if (Build.VERSION.SDK_INT >= 34) {
+            syncMixerAttributes()
+        }
+    }
+
+    @RequiresApi(34)
+    private fun syncMixerAttributes() {
+        synchronized(mixerLock) {
+            val device = lastPreferredDevice
+            val bitPerfectPreferred = bitPerfectPreferredCache
+            val activeAttrs = currentPlatformAudioAttributes ?: defaultMediaAudioAttributes()
+            if (bitPerfectPreferred && device != null && isUsbDevice(device)) {
+                if (appliedMixerDevice != null && (appliedMixerDevice != device || appliedMixerAudioAttributes != activeAttrs)) {
+                    clearMixerAttributes()
+                }
+                if (appliedMixerDevice == null) {
+                    applyMixerAttributes(device, activeAttrs)
+                }
+            } else if (appliedMixerDevice != null) {
+                clearMixerAttributes()
+            }
+        }
     }
 
     // [A7-AUDIT] Referensi AudioOutput asli, dipakai untuk membaca
@@ -516,24 +573,14 @@ private class HoshiAudioOutputProvider(
             }
         )
         .setAudioTrackBuilderModifier { builder, _ ->
-            val device = lastPreferredDevice
-            val bitPerfectPreferred = bitPerfectPreferredCache
             val lowLatency = lowLatencyAudioCache
             
             if (Build.VERSION.SDK_INT >= 34) {
-                val activeAttrs = currentPlatformAudioAttributes ?: defaultMediaAudioAttributes()
-                if (bitPerfectPreferred && device != null && isUsbDevice(device)) {
-                    if (appliedMixerDevice != null && (appliedMixerDevice != device || appliedMixerAudioAttributes != activeAttrs)) {
-                        clearMixerAttributes()
-                    }
-                    applyMixerAttributes(device, activeAttrs)
-                } else if (appliedMixerDevice != null) {
-                    clearMixerAttributes()
-                }
+                syncMixerAttributes()
             }
 
-            // [P1]: AAudio Low Latency Performance Mode (Opt-in toggle di Settings)
-            if (lowLatency) {
+            // [P1]: AAudio Low Latency Performance Mode (skip on Bluetooth A2DP/LE to prevent underrun/speedup)
+            if (lowLatency && !isBluetoothRouteActive()) {
                 try {
                     builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                     DiagLog.i("HoshiAudio", "Applied PERFORMANCE_MODE_LOW_LATENCY to AudioTrack")
@@ -585,14 +632,35 @@ private class HoshiAudioOutputProvider(
     override fun removeListener(listener: AudioOutputProvider.Listener) = delegate.removeListener(listener)
     
     override fun release() {
-        if (Build.VERSION.SDK_INT >= 34 && appliedMixerDevice != null) {
-            clearMixerAttributes()
+        if (Build.VERSION.SDK_INT >= 34) {
+            synchronized(mixerLock) {
+                if (appliedMixerDevice != null) {
+                    clearMixerAttributes()
+                }
+            }
         }
         delegate.release()
         scope.cancel()
     }
     
     override fun setClock(clock: androidx.media3.common.util.Clock) = delegate.setClock(clock)
+
+    fun isBluetoothRouteActive(): Boolean {
+        val preferred = lastPreferredDevice
+        if (preferred != null && isBluetoothDevice(preferred)) return true
+        if (preferred != null) return false
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isBluetoothDevice(it) }
+    }
+
+    private fun isBluetoothDevice(device: AudioDeviceInfo): Boolean {
+        return device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_BROADCAST))
+    }
 
     private fun isUsbDevice(device: AudioDeviceInfo): Boolean {
         return device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||

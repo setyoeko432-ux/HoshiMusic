@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -49,6 +50,9 @@ interface MusicDao {
     @Query("UPDATE OR IGNORE translation_overrides SET mediaId = :newId WHERE mediaId = :oldId")
     suspend fun remapTranslationOverrideMediaId(oldId: String, newId: String)
 
+    @Query("DELETE FROM lyrics_cache WHERE mediaId = :oldId OR mediaId LIKE replace(replace(replace(:oldId, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '\\_%' ESCAPE '\\'")
+    suspend fun deleteLyricsCacheForMediaId(oldId: String)
+
     /**
      * Remap a song's primary key safely without violating song_ai_tags's
      * ON UPDATE NO ACTION foreign key or losing rows via ON DELETE CASCADE.
@@ -62,10 +66,11 @@ interface MusicDao {
         }
         remapAiTagsMediaId(oldId, newId)
         remapTranslationOverrideMediaId(oldId, newId)
+        deleteLyricsCacheForMediaId(oldId)
         deleteSongById(oldId)
     }
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertSongs(songs: List<SongEntity>)
 
     /** Lagu yang belum dianalisis loudness-nya (tanpa hasil analyzer tersimpan). */

@@ -106,11 +106,18 @@ class HoshiDspProcessor : BaseAudioProcessor() {
         var preampGain: Float = 1f,
         var spatialAudioEnabled: Boolean = false,
         var spatialAudioPreset: Int = 0,
-        var peqCount: Int = 0
+        var peqCount: Int = 0,
+        var peqPreampDb: Float = 0f,
+        var peqTypes: IntArray? = null,
+        var peqFc: FloatArray? = null,
+        var peqGain: FloatArray? = null,
+        var peqQ: FloatArray? = null,
+        var peqRevision: Int = 0
     )
 
     private val desiredConfig = DspConfig()
 
+    @Volatile
     private var peqRevision = 0
 
     @Volatile
@@ -178,6 +185,7 @@ class HoshiDspProcessor : BaseAudioProcessor() {
     private val liveOutSumSqBits = java.util.concurrent.atomic.AtomicLong(0L)
     private val liveProcTimeSumNs = java.util.concurrent.atomic.AtomicLong(0L)
     private val liveProcTimeMaxNs = java.util.concurrent.atomic.AtomicLong(0L)
+    private val liveProcCallsCounter = java.util.concurrent.atomic.AtomicLong(0L)
 
     private fun updateAtomicMaxFloat(atomic: java.util.concurrent.atomic.AtomicLong, value: Float) {
         var current = atomic.get()
@@ -223,7 +231,8 @@ class HoshiDspProcessor : BaseAudioProcessor() {
 
         val procSum = liveProcTimeSumNs.get()
         val procMax = liveProcTimeMaxNs.get()
-        val avgUs = if (frames > 0) (procSum.toDouble() / 1000.0) / frames else 0.0
+        val procCalls = liveProcCallsCounter.get()
+        val avgUs = if (procCalls > 0) (procSum.toDouble() / 1000.0) / procCalls else 0.0
         val maxUs = procMax / 1000.0
 
         return LiveMetricsSnapshot(
@@ -256,6 +265,7 @@ class HoshiDspProcessor : BaseAudioProcessor() {
         liveOutSumSqBits.set(0L)
         liveProcTimeSumNs.set(0L)
         liveProcTimeMaxNs.set(0L)
+        liveProcCallsCounter.set(0L)
     }
 
     /**
@@ -266,8 +276,11 @@ class HoshiDspProcessor : BaseAudioProcessor() {
      * sesuatu.
      */
     val isActuallyProcessing: Boolean
-        get() = DspNativeEngine.libraryLoaded &&
-            engine.currentHandle != 0L &&
+        get() = !boutiqueBypassActive &&
+            DspNativeEngine.libraryLoaded &&
+            engine.isUsable &&
+            hardwareSupported &&
+            isActive() &&
             dspUserEnabled
 
     /**
@@ -280,11 +293,18 @@ class HoshiDspProcessor : BaseAudioProcessor() {
      * satu, dan hanya dipakai di dalam `queueInput`, tidak pernah menyentuh
      * status aktif yang dibaca pipeline.
      */
-    private val dspUserEnabled: Boolean
-        get() = desiredConfig.adaptiveDspEnabled ||
+    @Volatile
+    private var dspUserEnabled: Boolean = false
+
+    private fun updateDspUserEnabledLocked() {
+        dspUserEnabled = desiredConfig.enabled ||
+            desiredConfig.adaptiveDspEnabled ||
             desiredConfig.peqEnabled ||
-            desiredConfig.peqCount > 0 ||
+            desiredConfig.btClarity ||
+            desiredConfig.ambience ||
+            desiredConfig.spatialAudioEnabled ||
             kotlin.math.abs(desiredConfig.preampGain - 1.0f) > 0.001f
+    }
 
     // ------------------------------------------------- kontrak AudioProcessor
 
@@ -317,6 +337,12 @@ class HoshiDspProcessor : BaseAudioProcessor() {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             hardwareSupported = false
             DiagLog.w(TAG, "configure: enc=${inputAudioFormat.encoding} bukan 16-bit, dilewati")
+            return AudioFormat.NOT_SET
+        }
+
+        if (inputAudioFormat.channelCount != 2) {
+            hardwareSupported = false
+            DiagLog.w(TAG, "configure: ch=${inputAudioFormat.channelCount} bukan stereo, dilewati")
             return AudioFormat.NOT_SET
         }
 
@@ -366,22 +392,46 @@ class HoshiDspProcessor : BaseAudioProcessor() {
         // secara eksplisit.
         if (inputBuffer.remaining() == 0) return
 
+        if (boutiqueBypassActive) {
+            if (converter.carryBytes > 0) {
+                val frames = converter.framesAvailable(inputBuffer.remaining(), true)
+                if (frames > 0) {
+                    passthrough(inputBuffer, frames)
+                    diagnostics.onBufferProcessed(frames.toLong())
+                } else {
+                    converter.stashCarry(inputBuffer)
+                    replaceOutputBuffer(0).flip()
+                }
+            } else {
+                val passthroughFrames = (inputBuffer.remaining() / BYTES_PER_16BIT_FRAME).toLong().coerceAtLeast(1L)
+                passthrough(inputBuffer)
+                diagnostics.onBufferProcessed(passthroughFrames)
+            }
+            return
+        }
+
         if (!engine.isInitialized) {
-            engine.init(inputSampleRate)
+            if (engine.init(inputSampleRate)) {
+                pushAllStateToNative()
+            }
         }
 
         val frames = converter.framesAvailable(inputBuffer.remaining(), true)
         if (frames <= 0) {
-            // Byte yang tersisa tidak cukup untuk satu frame stereo penuh.
-            // Kontrak mengizinkan posisi tidak maju; sisanya dibawa ke
-            // panggilan berikutnya lewat carry PcmFormatConverter.
+            if (!dspUserEnabled && converter.carryBytes == 0) {
+                passthrough(inputBuffer)
+                diagnostics.onBufferProcessed(1L)
+            } else {
+                converter.stashCarry(inputBuffer)
+                replaceOutputBuffer(0).flip()
+            }
             return
         }
 
         if (dspUserEnabled && engine.isUsable) {
             processWithDsp(inputBuffer, frames)
         } else {
-            passthrough(inputBuffer)
+            passthrough(inputBuffer, frames)
         }
 
         diagnostics.onBufferProcessed(frames.toLong())
@@ -465,6 +515,7 @@ class HoshiDspProcessor : BaseAudioProcessor() {
         updateAtomicMaxFloat(liveOutPeakBits, maxPeak)
         addAtomicDouble(liveOutSumSqBits, sumSq)
         liveProcTimeSumNs.addAndGet(procTimeNs)
+        liveProcCallsCounter.incrementAndGet()
         updateAtomicMaxLong(liveProcTimeMaxNs, procTimeNs)
     }
 
@@ -476,7 +527,17 @@ class HoshiDspProcessor : BaseAudioProcessor() {
      * `bulk put`, bukan loop per-sample: bit-exact (tidak ada kuantisasi
      * ulang lewat float) sekaligus jalur tercepat.
      */
-    private fun passthrough(inputBuffer: ByteBuffer) {
+    private fun passthrough(inputBuffer: ByteBuffer, frames: Int = 0) {
+        if (converter.carryBytes > 0 && frames > 0) {
+            val floatBytes = frames * BYTES_PER_FLOAT_FRAME
+            converter.ensureDirectBuffer(floatBytes)
+            val work = converter.directBuffer
+            converter.toFloat(inputBuffer, frames, true)
+            val output = replaceOutputBuffer(frames * BYTES_PER_16BIT_FRAME)
+            converter.encode16Bit(work, output, frames)
+            output.flip()
+            return
+        }
         val remaining = inputBuffer.remaining()
         val output = replaceOutputBuffer(remaining)
         output.put(inputBuffer)
@@ -569,9 +630,49 @@ class HoshiDspProcessor : BaseAudioProcessor() {
 
     // ------------------------------------------------------------- setters
 
+    private fun applySpatialScaling(
+        base: FloatArray,
+        spatialEnabled: Boolean,
+        spatialPreset: Int
+    ): FloatArray {
+        val effective = base.copyOf()
+        if (spatialEnabled) {
+            val widthAdj = when (spatialPreset) {
+                1 -> 1.40f
+                2 -> 0.60f
+                else -> 1.00f
+            }
+            val crossfeedAdj = when (spatialPreset) {
+                1 -> 0.30f
+                2 -> 1.20f
+                else -> 1.00f
+            }
+            effective[DspPresets.IDX_WIDTH] =
+                (effective[DspPresets.IDX_WIDTH] * widthAdj).coerceIn(0f, 2.0f)
+            effective[DspPresets.IDX_CROSSFEED] =
+                (effective[DspPresets.IDX_CROSSFEED] * crossfeedAdj).coerceIn(0f, 1.5f)
+        }
+        return effective
+    }
+
+    private fun buildEffectiveParamsLocked(): FloatArray? {
+        val base = desiredConfig.params ?: return null
+        return applySpatialScaling(
+            base = base,
+            spatialEnabled = desiredConfig.spatialAudioEnabled,
+            spatialPreset = desiredConfig.spatialAudioPreset
+        )
+    }
+
     private fun pushAllStateToNative() {
         val snapshot = synchronized(desiredConfig) {
-            desiredConfig.copy(params = desiredConfig.params?.copyOf())
+            desiredConfig.copy(
+                params = buildEffectiveParamsLocked(),
+                peqTypes = desiredConfig.peqTypes?.copyOf(),
+                peqFc = desiredConfig.peqFc?.copyOf(),
+                peqGain = desiredConfig.peqGain?.copyOf(),
+                peqQ = desiredConfig.peqQ?.copyOf()
+            )
         }
         engine.setAdaptiveEnabled(snapshot.adaptiveDspEnabled)
         engine.setEnabled(snapshot.enabled)
@@ -581,6 +682,22 @@ class HoshiDspProcessor : BaseAudioProcessor() {
         engine.setPreampGain(snapshot.preampGain)
         // Restore spatial audio mode after sink re-configure (or reset to 0 when disabled).
         engine.setSpatialAudioMode(if (snapshot.spatialAudioEnabled) snapshot.spatialAudioPreset else 0)
+        val types = snapshot.peqTypes
+        val fc = snapshot.peqFc
+        val gain = snapshot.peqGain
+        val q = snapshot.peqQ
+        if (types != null && fc != null && gain != null && q != null) {
+            engine.applyPeqSnapshot(
+                snapshot.peqEnabled,
+                snapshot.peqPreampDb,
+                snapshot.peqCount,
+                types,
+                fc,
+                gain,
+                q,
+                snapshot.peqRevision
+            )
+        }
     }
 
     fun setSystemVolume(volume: Float) = engine.setSystemVolume(volume)
@@ -595,100 +712,79 @@ class HoshiDspProcessor : BaseAudioProcessor() {
             ) return
             desiredConfig.enabled = enabled
             desiredConfig.adaptiveDspEnabled = enabled
+            updateDspUserEnabledLocked()
         }
+        engine.setEnabled(enabled)
         engine.setAdaptiveEnabled(enabled)
     }
 
     fun setAdaptiveDspEnabled(enabled: Boolean) {
         synchronized(desiredConfig) {
-            if (desiredConfig.adaptiveDspEnabled == enabled) return
+            if (desiredConfig.adaptiveDspEnabled == enabled &&
+                desiredConfig.enabled == enabled
+            ) return
             desiredConfig.adaptiveDspEnabled = enabled
             desiredConfig.enabled = enabled
+            updateDspUserEnabledLocked()
         }
+        engine.setEnabled(enabled)
         engine.setAdaptiveEnabled(enabled)
     }
 
     fun setPeqEnabled(enabled: Boolean) {
-        synchronized(desiredConfig) { desiredConfig.peqEnabled = enabled }
-    }
-
-    /**
-     * Terapkan parameter preset. Bila parameter non-netral
-     * (ada yang bukan 1.0), nyalakan adaptive DSP supaya
-     * `processFrame()` benar-benar berjalan di C++.
-     *
-     * Tanpa ini, `setParams` mengubah koefisien tapi C++ melewatkan
-     * `processFrame` karena `adaptiveDspEnabled == false` — output
-     * identik dengan bypass meski UI melaporkan aktif.
-     */
-    private fun ensureAdaptiveEnabledForParams(params: FloatArray) {
-        val nonNeutral = params.any { it != 1.0f }
-        if (nonNeutral) {
-            synchronized(desiredConfig) {
-                if (!desiredConfig.adaptiveDspEnabled) {
-                    desiredConfig.adaptiveDspEnabled = true
-                    desiredConfig.enabled = true
-                }
-            }
-            engine.setAdaptiveEnabled(true)
+        synchronized(desiredConfig) {
+            desiredConfig.peqEnabled = enabled
+            updateDspUserEnabledLocked()
         }
     }
 
     fun setParams(params: FloatArray) {
         val fixed = FloatArray(DSP_PARAM_COUNT) { i -> params.getOrElse(i) { 1f } }
-        synchronized(desiredConfig) { desiredConfig.params = fixed.copyOf() }
-        engine.setParams(fixed)
-        ensureAdaptiveEnabledForParams(fixed)
+        val effective = synchronized(desiredConfig) {
+            desiredConfig.params = fixed.copyOf()
+            buildEffectiveParamsLocked() ?: fixed
+        }
+        engine.setParams(effective)
     }
 
     fun setBtClarity(enabled: Boolean) {
-        synchronized(desiredConfig) { desiredConfig.btClarity = enabled }
+        synchronized(desiredConfig) {
+            desiredConfig.btClarity = enabled
+            updateDspUserEnabledLocked()
+        }
         engine.setBtClarity(enabled)
     }
 
     fun setAmbience(enabled: Boolean) {
-        synchronized(desiredConfig) { desiredConfig.ambience = enabled }
+        synchronized(desiredConfig) {
+            desiredConfig.ambience = enabled
+            updateDspUserEnabledLocked()
+        }
         engine.setAmbience(enabled)
     }
 
     fun setPreampGain(linear: Float) {
-        synchronized(desiredConfig) { desiredConfig.preampGain = linear }
+        synchronized(desiredConfig) {
+            desiredConfig.preampGain = linear
+            updateDspUserEnabledLocked()
+        }
         engine.setPreampGain(linear)
     }
 
     fun setSpatialAudio(enabled: Boolean, preset: Int) {
+        val effectiveParams: FloatArray?
         synchronized(desiredConfig) {
             if (desiredConfig.spatialAudioEnabled == enabled &&
                 desiredConfig.spatialAudioPreset == preset
             ) return
             desiredConfig.spatialAudioEnabled = enabled
             desiredConfig.spatialAudioPreset = preset
+            updateDspUserEnabledLocked()
+            effectiveParams = buildEffectiveParamsLocked()
         }
 
         engine.setSpatialAudioMode(if (enabled) preset else 0)
-
-        val baseParams = synchronized(desiredConfig) { desiredConfig.params?.clone() } ?: return
-        val spatialParams = baseParams.clone()
-        if (enabled) {
-            val widthAdj = when (preset) {
-                1 -> 1.40f
-                2 -> 0.60f
-                else -> 1.00f
-            }
-            val crossfeedAdj = when (preset) {
-                1 -> 0.30f
-                2 -> 1.20f
-                else -> 1.00f
-            }
-            spatialParams[DspPresets.IDX_WIDTH] =
-                (baseParams[DspPresets.IDX_WIDTH] * widthAdj).coerceIn(0f, 2f)
-            spatialParams[DspPresets.IDX_CROSSFEED] =
-                (baseParams[DspPresets.IDX_CROSSFEED] * crossfeedAdj).coerceIn(0f, 1.5f)
-        }
-        engine.setParams(spatialParams)
-        if (enabled) {
-            ensureAdaptiveEnabledForParams(spatialParams)
-        }
+        effectiveParams?.let { engine.setParams(it) }
     }
 
     /** Terapkan konfigurasi PEQ secara atomik (triple-buffer di sisi native). */
@@ -708,10 +804,18 @@ class HoshiDspProcessor : BaseAudioProcessor() {
             }
         }
 
-        val revision = ++peqRevision
+        val revision: Int
         synchronized(desiredConfig) {
+            revision = ++peqRevision
             desiredConfig.peqEnabled = enabled
             desiredConfig.peqCount = count
+            desiredConfig.peqPreampDb = preampDb
+            desiredConfig.peqTypes = types.copyOf()
+            desiredConfig.peqFc = fc.copyOf()
+            desiredConfig.peqGain = gain.copyOf()
+            desiredConfig.peqQ = q.copyOf()
+            desiredConfig.peqRevision = revision
+            updateDspUserEnabledLocked()
             // [DEFECT 2] `desiredConfig.preampGain` SENGAJA TIDAK ditulis di sini.
             //
             // Field itu milik `setPreampGain()` dan dibaca predikat

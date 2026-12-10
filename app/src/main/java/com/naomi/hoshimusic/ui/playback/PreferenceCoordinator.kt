@@ -28,7 +28,6 @@ internal class PreferenceCoordinator(
     fun setupObservers() {
         scope.launch {
             combine(
-                preferences.favoriteSongIds,
                 preferences.lyricSourcePriority,
                 preferences.gaplessEnabled,
                 preferences.normalizationEnabled,
@@ -52,40 +51,41 @@ internal class PreferenceCoordinator(
                 preferences.translationMode,
                 preferences.autoSkipIntroOutro,
                 preferences.boutiqueBypassEnabled,
-                preferences.lowLatencyAudio
+                preferences.lowLatencyAudio,
+                preferences.lowDeviceFeatureEnabled
             ) { values ->
                 values.copyOf() // Ensure we have a snapshot
             }
             .distinctUntilChanged { old, new -> old.contentDeepEquals(new) }
             .collect { v ->
-                val favs = v[0] as Set<String>
-                val lPrio = v[1] as LyricSourcePriority
-                val gapless = v[2] as Boolean
-                val norm = v[3] as Boolean
-                val dynColor = v[4] as Boolean
-                val theme = v[5] as Int
-                val rom = v[6] as Boolean
-                val dual = v[7] as Boolean
-                val dspE = v[8] as Boolean
-                val peqE = v[9] as Boolean
-                val dspP = v[10] as String
+                val lPrio = v[0] as LyricSourcePriority
+                val gapless = v[1] as Boolean
+                val norm = v[2] as Boolean
+                val dynColor = v[3] as Boolean
+                val theme = v[4] as Int
+                val rom = v[5] as Boolean
+                val dual = v[6] as Boolean
+                val dspE = v[7] as Boolean
+                val peqE = v[8] as Boolean
+                val dspP = v[9] as String
                 @Suppress("UNCHECKED_CAST")
-                val dspC = v[11] as List<CustomDspPreset>
-                val btA = v[12] as Boolean
-                val btM = v[13] as Int
-                val amb = v[14] as Boolean
-                val pre = v[15] as Float
-                val spatialEnabled = v[16] as Boolean
-                val spatialPreset = v[17] as Int
+                val dspC = v[10] as List<CustomDspPreset>
+                val btA = v[11] as Boolean
+                val btM = v[12] as Int
+                val amb = v[13] as Boolean
+                val pre = v[14] as Float
+                val spatialEnabled = v[15] as Boolean
+                val spatialPreset = v[16] as Int
                 @Suppress("UNCHECKED_CAST")
-                val peqs = v[18] as List<PeqProfile>
-                val peqA = v[19] as String
+                val peqs = v[17] as List<PeqProfile>
+                val peqA = v[18] as String
                 @Suppress("UNCHECKED_CAST")
-                val routes = v[20] as Map<String, String>
-                val trans = v[21] as Boolean
-                val skip = v[22] as Boolean
-                val boutique = v[23] as Boolean
-                val lowLatency = v[24] as Boolean
+                val routes = v[19] as Map<String, String>
+                val trans = v[20] as Boolean
+                val skip = v[21] as Boolean
+                val boutique = v[22] as Boolean
+                val lowLatency = v[23] as Boolean
+                val lowDeviceFeature = v[24] as Boolean
 
                 val oldState = mutableUiState.value
                 val normalizationChanged = oldState.normalizationEnabled != norm
@@ -131,7 +131,8 @@ internal class PreferenceCoordinator(
                         displayMode = resolvedMode,
                         autoSkipIntroOutro = skip,
                         boutiqueBypassEnabled = boutique,
-                        lowLatencyAudioEnabled = lowLatency
+                        lowLatencyAudioEnabled = lowLatency,
+                        lowDeviceFeatureEnabled = lowDeviceFeature
                     )
                 }
                 
@@ -160,8 +161,7 @@ internal class PreferenceCoordinator(
         if (e) {
             lastActiveToggleMode = LyricDisplayMode.ROMANIZED
             mutableUiState.update { it.copy(romanizationEnabled = true, translationMode = false, displayMode = LyricDisplayMode.ROMANIZED) }
-            preferences.setRomanizationEnabled(true)
-            preferences.setTranslationMode(false)
+            preferences.setLyricDisplayModes(romanizationEnabled = true, translationMode = false)
         } else {
             mutableUiState.update { it.copy(romanizationEnabled = false, displayMode = if (it.translationMode) LyricDisplayMode.TRANSLATED else LyricDisplayMode.ORIGINAL) }
             preferences.setRomanizationEnabled(false)
@@ -171,8 +171,7 @@ internal class PreferenceCoordinator(
         if (e) {
             lastActiveToggleMode = LyricDisplayMode.TRANSLATED
             mutableUiState.update { it.copy(translationMode = true, romanizationEnabled = false, displayMode = LyricDisplayMode.TRANSLATED) }
-            preferences.setTranslationMode(true)
-            preferences.setRomanizationEnabled(false)
+            preferences.setLyricDisplayModes(romanizationEnabled = false, translationMode = true)
         } else {
             mutableUiState.update { it.copy(translationMode = false, displayMode = if (it.romanizationEnabled) LyricDisplayMode.ROMANIZED else LyricDisplayMode.ORIGINAL) }
             preferences.setTranslationMode(false)
@@ -188,49 +187,38 @@ internal class PreferenceCoordinator(
             !it.romanizedText.isNullOrBlank() || it.tokens.any { t -> t.romanized != null } || it.text.contains("|")
         }
 
-        val nextMode = when {
-            currentMode == LyricDisplayMode.ROMANIZED -> {
-                lastActiveToggleMode = LyricDisplayMode.ROMANIZED
-                LyricDisplayMode.ORIGINAL
-            }
-            currentMode == LyricDisplayMode.TRANSLATED -> {
-                lastActiveToggleMode = LyricDisplayMode.TRANSLATED
-                LyricDisplayMode.ORIGINAL
-            }
-            else -> {
-                when {
-                    lastActiveToggleMode == LyricDisplayMode.ROMANIZED && (hasRomanization || !hasTranslation) -> {
-                        LyricDisplayMode.ROMANIZED
-                    }
-                    lastActiveToggleMode == LyricDisplayMode.TRANSLATED && (hasTranslation || !hasRomanization) -> {
-                        LyricDisplayMode.TRANSLATED
-                    }
-                    hasRomanization -> {
-                        lastActiveToggleMode = LyricDisplayMode.ROMANIZED
-                        LyricDisplayMode.ROMANIZED
-                    }
-                    hasTranslation -> {
-                        lastActiveToggleMode = LyricDisplayMode.TRANSLATED
-                        LyricDisplayMode.TRANSLATED
-                    }
-                    else -> {
-                        lastActiveToggleMode = LyricDisplayMode.ROMANIZED
-                        LyricDisplayMode.ROMANIZED
-                    }
-                }
-            }
+        val availableModes = buildList {
+            add(LyricDisplayMode.ORIGINAL)
+            if (hasRomanization) add(LyricDisplayMode.ROMANIZED)
+            if (hasTranslation) add(LyricDisplayMode.TRANSLATED)
+        }
+        val currentIdx = availableModes.indexOf(currentMode)
+        val nextMode = if (currentIdx >= 0) {
+            availableModes[(currentIdx + 1) % availableModes.size]
+        } else {
+            availableModes.first()
         }
 
         when (nextMode) {
             LyricDisplayMode.ORIGINAL -> {
-                setRomanizationEnabled(false)
-                setTranslationMode(false)
+                mutableUiState.update {
+                    it.copy(romanizationEnabled = false, translationMode = false, displayMode = LyricDisplayMode.ORIGINAL)
+                }
+                preferences.setLyricDisplayModes(romanizationEnabled = false, translationMode = false)
             }
             LyricDisplayMode.ROMANIZED -> {
-                setRomanizationEnabled(true)
+                lastActiveToggleMode = LyricDisplayMode.ROMANIZED
+                mutableUiState.update {
+                    it.copy(romanizationEnabled = true, translationMode = false, displayMode = LyricDisplayMode.ROMANIZED)
+                }
+                preferences.setLyricDisplayModes(romanizationEnabled = true, translationMode = false)
             }
             LyricDisplayMode.TRANSLATED -> {
-                setTranslationMode(true)
+                lastActiveToggleMode = LyricDisplayMode.TRANSLATED
+                mutableUiState.update {
+                    it.copy(romanizationEnabled = false, translationMode = true, displayMode = LyricDisplayMode.TRANSLATED)
+                }
+                preferences.setLyricDisplayModes(romanizationEnabled = false, translationMode = true)
             }
         }
     }
@@ -238,14 +226,14 @@ internal class PreferenceCoordinator(
     fun setBoutiqueBypassEnabled(e: Boolean) = scope.launch { preferences.setBoutiqueBypassEnabled(e) }
     fun setLowLatencyAudioEnabled(e: Boolean) = scope.launch { preferences.setLowLatencyAudio(e) }
     fun setLandscapeDualPaneEnabled(e: Boolean) = scope.launch { preferences.setLandscapeDualPaneEnabled(e) }
+    fun setLowDeviceFeatureEnabled(e: Boolean) = scope.launch { preferences.setLowDeviceFeatureEnabled(e) }
     fun setDspEnabled(e: Boolean) = scope.launch { preferences.setDspEnabled(e) }
     fun setPeqEnabled(e: Boolean) = scope.launch { preferences.setPeqEnabled(e) }
     
-    fun setDspPreset(id: String, routeKey: () -> String?) = scope.launch {
+    private suspend fun activateDspPreset(id: String, routeKey: () -> String?) {
         preferences.setDspPresetId(id)
         routeKey()?.let { preferences.setRouteProfileBinding(it, id) }
-        
-       
+
         // Zero-latency: resolve params and push immediately via bridge.
         //
         // [DEFECT 1] `customDspPresets.first()` menyuspend pada I/O DataStore.
@@ -258,26 +246,35 @@ internal class PreferenceCoordinator(
         val params = DspPresets.resolveParams(id, customs).toFloatArray()
         DspPreviewBridge.setPreviewParams(id, params)
     }
+
+    fun setDspPreset(id: String, routeKey: () -> String?) = scope.launch {
+        activateDspPreset(id, routeKey)
+    }
     
     fun setBtGuardMode(m: Int) = scope.launch { preferences.setBtGuardMode(m) }
     fun setAmbienceEnabled(e: Boolean) = scope.launch { preferences.setAmbienceEnabled(e) }
     fun setPreampDb(d: Float) = scope.launch { preferences.setPreampDb(d) }
     fun setSpatialAudioEnabled(e: Boolean) = scope.launch { preferences.setSpatialAudioEnabled(e) }
     fun setSpatialAudioPreset(p: Int) = scope.launch { preferences.setSpatialAudioPreset(p) }
-    fun setActivePeqProfile(id: String) = scope.launch { preferences.setActivePeqProfile(id) }
+    fun setActivePeqProfile(id: String) = scope.launch {
+        preferences.setActivePeqProfile(id)
+        preferences.setPeqEnabled(id.isNotBlank())
+    }
     
     fun savePeqProfile(id: String?, bands: List<PeqBand>, preamp: Float, name: String) = scope.launch {
         val targetId = id ?: "peq_${System.currentTimeMillis()}"
         preferences.savePeqProfile(PeqProfile(targetId, name, bands, preamp))
         preferences.setActivePeqProfile(targetId) // Automatically activate the new/edited profile
+        preferences.setPeqEnabled(true)
     }
     
     fun deletePeqProfile(id: String) = scope.launch { preferences.deletePeqProfile(id) }
     fun clearRouteProfiles() = scope.launch { preferences.clearRouteProfiles() }
     
-    fun saveCustomDspPreset(title: String, params: List<Float>) = scope.launch {
+    fun saveCustomDspPreset(title: String, params: List<Float>, routeKey: () -> String? = { null }) = scope.launch {
         val id = "custom_${System.currentTimeMillis()}"
         preferences.saveCustomDspPreset(CustomDspPreset(id, title, params))
+        activateDspPreset(id, routeKey)
     }
     
     fun deleteCustomDspPreset(id: String) = scope.launch { preferences.deleteCustomDspPreset(id) }

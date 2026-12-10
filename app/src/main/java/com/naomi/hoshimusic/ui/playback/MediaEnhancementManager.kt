@@ -30,19 +30,25 @@ internal class MediaEnhancementManager(
 ) {
     private var enhancementJob: Job? = null
     private var paletteJob: Job? = null
+    @Volatile
+    private var activeMediaId: String? = null
 
     fun loadCurrentEnhancements(mediaId: String, song: Song) {
+        activeMediaId = mediaId
         val isNewSong = mutableUiState.value.mediaId != mediaId
-        onReplayGainUpdated(1f)
         if (isNewSong) {
-            mutableUiState.update { it.copy(lyrics = LyricsResult(), replayGainDb = null) }
+            onReplayGainUpdated(1f)
+            mutableUiState.update {
+                it.copy(
+                    lyrics = LyricsResult(sourceName = song.displayName),
+                    replayGainDb = null,
+                    accentColor = Color.Unspecified
+                )
+            }
         }
         
         enhancementJob?.cancel()
         enhancementJob = scope.launch {
-            if (isNewSong) {
-                mutableUiState.update { it.copy(lyrics = LyricsResult(sourceName = song.displayName)) }
-            }
             val lyrics = lyricsRepository.load(
                 song, 
                 mutableUiState.value.lyricPriority, 
@@ -51,12 +57,24 @@ internal class MediaEnhancementManager(
             )
             
             val gainDb = song.replayGainTrack ?: song.replayGainAlbum ?: song.analyzedGainDb 
-                ?: replayGainReader.read(song.contentUri)?.effectiveGainDb()
+                ?: withContext(Dispatchers.IO) {
+                    replayGainReader.read(song.contentUri)?.effectiveGainDb()
+                }
             
-            if (mutableUiState.value.mediaId == mediaId) {
-                val gainLinear = gainDb?.let { 10.0.pow(it.toDouble() / 20.0).toFloat() } ?: 1f
-                onReplayGainUpdated(gainLinear)
-                mutableUiState.update { it.copy(lyrics = lyrics, replayGainDb = gainDb) }
+            if (isActive && activeMediaId == mediaId) {
+                var applied = false
+                mutableUiState.update { state ->
+                    if (state.mediaId == mediaId && activeMediaId == mediaId) {
+                        applied = true
+                        state.copy(lyrics = lyrics, replayGainDb = gainDb)
+                    } else {
+                        state
+                    }
+                }
+                if (applied) {
+                    val gainLinear = gainDb?.let { 10.0.pow(it.toDouble() / 20.0).toFloat() } ?: 1f
+                    onReplayGainUpdated(gainLinear)
+                }
             }
         }
         
@@ -64,8 +82,14 @@ internal class MediaEnhancementManager(
             paletteJob?.cancel()
             paletteJob = scope.launch {
                 val accent = song.artworkUri?.let { extractAccentColor(it) } ?: Color.Unspecified
-                if (mutableUiState.value.mediaId == mediaId) {
-                    mutableUiState.update { it.copy(accentColor = accent) }
+                if (isActive && activeMediaId == mediaId) {
+                    mutableUiState.update { state ->
+                        if (state.mediaId == mediaId && activeMediaId == mediaId) {
+                            state.copy(accentColor = accent)
+                        } else {
+                            state
+                        }
+                    }
                 }
             }
         }
@@ -91,6 +115,7 @@ internal class MediaEnhancementManager(
     }
     
     fun cancelAll() {
+        activeMediaId = null
         enhancementJob?.cancel()
         paletteJob?.cancel()
     }

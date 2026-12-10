@@ -50,6 +50,31 @@ internal class MusicDataStores(private val dataStore: DataStore<Preferences>) {
         p[PreferenceKeys.Playlists] = JsonSerializers.encodePlaylists(updated)
     }
 
+    suspend fun addSongsToPlaylist(playlistId: String, songIds: List<String>) {
+        if (songIds.isEmpty()) return
+        dataStore.edit { p ->
+            val updated = JsonSerializers.decodePlaylists(p[PreferenceKeys.Playlists]).map { pl ->
+                if (pl.id == playlistId) {
+                    val existing = pl.songIds.toHashSet()
+                    val toAdd = songIds.filter { it !in existing }.distinct()
+                    if (toAdd.isEmpty()) pl else pl.copy(songIds = pl.songIds + toAdd)
+                } else pl
+            }
+            p[PreferenceKeys.Playlists] = JsonSerializers.encodePlaylists(updated)
+        }
+    }
+
+    suspend fun renamePlaylist(playlistId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return
+        dataStore.edit { p ->
+            val updated = JsonSerializers.decodePlaylists(p[PreferenceKeys.Playlists]).map { pl ->
+                if (pl.id == playlistId) pl.copy(name = trimmed) else pl
+            }
+            p[PreferenceKeys.Playlists] = JsonSerializers.encodePlaylists(updated)
+        }
+    }
+
     suspend fun removeSongFromPlaylist(playlistId: String, songId: String) = dataStore.edit { p ->
         val updated = JsonSerializers.decodePlaylists(p[PreferenceKeys.Playlists]).map { if (it.id == playlistId) it.copy(songIds = it.songIds.filterNot { it == songId }) else it }
         p[PreferenceKeys.Playlists] = JsonSerializers.encodePlaylists(updated)

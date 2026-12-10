@@ -69,9 +69,16 @@ object RomajiHelper {
         // concatenated every token with no separator, producing unreadable romaji like
         // "konoSekainonakakaraAnatawo" (all words run together). Use a space separator
         // so the output is human-readable on Android 8/9 devices (minSdk 26).
-        return tokens.joinToString(separator = " ") { token ->
-            token.romaji ?: token.surface
-        }.ifBlank { transliterateFallback(text) }
+        val katakana = tokens.joinToString(separator = " ") { token ->
+            token.readingKatakana ?: token.surface
+        }
+            .replace("ッ ", "ッ")
+            .replace("っ ", "っ")
+        return HoshiRomanizer.katakanaToRomaji(katakana)
+            .replace("*", " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifBlank { transliterateFallback(text) }
     }
 
     private fun transliterateFallback(text: String): String {

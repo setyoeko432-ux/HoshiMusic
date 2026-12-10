@@ -48,4 +48,5 @@ internal object PreferenceKeys {
     val WiredBitPerfectPreferred = booleanPreferencesKey("wired_bit_perfect_preferred")
     val LowLatencyAudio = booleanPreferencesKey("low_latency_audio")
     val AiTaggingEnabled = booleanPreferencesKey("ai_tagging_enabled")
+    val LowDeviceFeatureEnabled = booleanPreferencesKey("low_device_feature_enabled")
 }

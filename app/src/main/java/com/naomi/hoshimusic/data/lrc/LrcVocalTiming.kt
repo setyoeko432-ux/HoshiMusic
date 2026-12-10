@@ -8,12 +8,14 @@ import com.naomi.hoshimusic.data.lrc.LrcConstants.SUSTAIN_PRONE_MAX_MS
 import com.naomi.hoshimusic.data.metadata.LrcCalibrationEngine
 import com.naomi.hoshimusic.util.RomanizationLanguage
 
-internal object LrcVocalTiming {
+private val SUSTAIN_PRONE_REGEX = Regex(
+    "^(oh+|ooh+|ah+|aah+|whoa+|na+|la+|yeah+|mmm+|hmm+|uh+|woo+|hoo+|you|me|no|so)[.,!?~-]*$",
+    RegexOption.IGNORE_CASE
+)
+private val VOCAL_WHITESPACE_REGEX = Regex("\\s+")
+private val VOWEL_GROUP_REGEX = Regex("(?i)[aeiouy]+")
 
-    private val SUSTAIN_PRONE_REGEX = Regex(
-        "^(oh+|ooh+|ah+|aah+|whoa+|na+|la+|yeah+|mmm+|hmm+|uh+|woo+|hoo+|you|me|no|so)[.,!?~-]*$",
-        RegexOption.IGNORE_CASE
-    )
+internal object LrcVocalTiming {
 
     fun calculateVocalEndTime(
         line: LyricLine,
@@ -82,14 +84,14 @@ internal object LrcVocalTiming {
 
     fun countSyllables(text: String): Int {
         var count = 0
-        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val words = text.split(VOCAL_WHITESPACE_REGEX).filter { it.isNotBlank() }
         for (word in words) {
             // [V21]: Senior Refactor - Improved Mora counting for JP
             if (word.any { LrcNormalizer.isCjk(it) }) {
                 // Japanese Mora estimation: CJK characters often represent multiple beats
                 count += (word.length * 1.5).toInt().coerceAtLeast(1)
             } else {
-                val vowels = Regex("(?i)[aeiouy]+").findAll(word).count()
+                val vowels = VOWEL_GROUP_REGEX.findAll(word).count()
                 count += vowels.coerceAtLeast(1)
             }
         }

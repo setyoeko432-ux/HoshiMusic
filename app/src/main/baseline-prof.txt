@@ -14,7 +14,7 @@ Landroidx/media3/session/MediaSession;
 
 # UI Components (Critical for scrolling and transitions)
 Lcom/naomi/hoshimusic/ui/LibraryContentKt;
-Lcom/naomi/hoshimusic/ui/PlayerContentKt;
+Lcom/naomi/hoshimusic/ui/player/NowPlayingScreenKt;
 Lcom/naomi/hoshimusic/ui/HomeContentKt;
 Lcom/naomi/hoshimusic/ui/SharedUiKt;
 Lcom/naomi/hoshimusic/ui/MotionComponentsKt;
@@ -34,6 +34,6 @@ Landroidx/compose/animation/AnimatedContentKt;
 Landroidx/compose/animation/SharedTransitionLayoutKt;
 
 # Optimization for common methods
-HSPLcom/naomi/hoshimusic/ui/PlaybackViewModel;->syncState()V
-HSPLcom/naomi/hoshimusic/data/MusicRepository;->loadSongs()Ljava/lang/Object;
-HSPLcom/naomi/hoshimusic/ui/PlayerContentKt;->NowPlayingScreen(...)V
+HSPLcom/naomi/hoshimusic/ui/PlaybackViewModel;->syncState(Z)V
+HSPLcom/naomi/hoshimusic/data/MusicRepository;->loadSongs(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+

@@ -21,7 +21,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * - Jika device/API tidak mendukung, SpatializerManager akan melaporkan fallback
  *   sehingga sistem beralih secara otomatis ke custom Crossfeed DSP.
  */
-class SpatializerManager(private val context: Context) {
+class SpatializerManager(context: Context) {
+
+    private val appContext = context.applicationContext
 
     data class SpatializerState(
         val isSupportedByDevice: Boolean = false,
@@ -35,9 +37,26 @@ class SpatializerManager(private val context: Context) {
     val state: StateFlow<SpatializerState> = _state.asStateFlow()
 
     private var spatializerListener: Any? = null
+    @Volatile
+    private var appSpatialEnabled: Boolean = false
+
+    private val sampleAudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .build()
+    }
+
+    private val sampleAudioFormat by lazy {
+        AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+            .setSampleRate(48000)
+            .build()
+    }
 
     fun initialize() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setupSpatializerApi33()
         } else {
             Log.i(TAG, "Device SDK (${Build.VERSION.SDK_INT}) < 33. Platform Spatializer not available, using custom crossfeed.")
@@ -50,56 +69,67 @@ class SpatializerManager(private val context: Context) {
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.S_V2)
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun setupSpatializerApi33() {
         try {
-            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val spatializer = audioManager.spatializer
 
             val isAvailable = spatializer.isAvailable
-            val sampleAudioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .build()
-            val sampleAudioFormat = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                .setSampleRate(48000)
-                .build()
-
             val canSpatialize = spatializer.canBeSpatialized(sampleAudioAttributes, sampleAudioFormat)
+            val canUsePlatform = isAvailable && canSpatialize
 
             Log.i(TAG, "Platform Spatializer isAvailable=$isAvailable, canBeSpatialized=$canSpatialize")
 
             _state.value = _state.value.copy(
                 isSupportedByDevice = isAvailable,
                 canBeSpatialized = canSpatialize,
-                isFallbackToCrossfeed = !isAvailable || !canSpatialize
+                isEnabled = appSpatialEnabled && canUsePlatform && spatializer.isEnabled,
+                isFallbackToCrossfeed = !canUsePlatform
             )
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val listener = object : Spatializer.OnSpatializerStateChangedListener {
-                    override fun onSpatializerEnabledChanged(spat: Spatializer, enabled: Boolean) {
-                        Log.d(TAG, "OnSpatializerEnabledChanged: enabled=$enabled")
-                        _state.value = _state.value.copy(isEnabled = enabled)
-                    }
-                    override fun onSpatializerAvailableChanged(spat: Spatializer, available: Boolean) {
-                        Log.d(TAG, "OnSpatializerAvailableChanged: available=$available")
-                        _state.value = _state.value.copy(canBeSpatialized = available)
-                    }
+            val listener = object : Spatializer.OnSpatializerStateChangedListener {
+                override fun onSpatializerEnabledChanged(spat: Spatializer, enabled: Boolean) {
+                    Log.d(TAG, "OnSpatializerEnabledChanged: enabled=$enabled")
+                    val current = _state.value
+                    val usable = current.isSupportedByDevice && current.canBeSpatialized
+                    _state.value = current.copy(
+                        isEnabled = appSpatialEnabled && enabled && usable,
+                        isFallbackToCrossfeed = !usable || !enabled
+                    )
                 }
-                spatializer.addOnSpatializerStateChangedListener(context.mainExecutor, listener)
-                spatializerListener = listener
+
+                override fun onSpatializerAvailableChanged(spat: Spatializer, available: Boolean) {
+                    Log.d(TAG, "OnSpatializerAvailableChanged: available=$available")
+                    val current = _state.value
+                    val canSpat = if (available) {
+                        runCatching { spat.canBeSpatialized(sampleAudioAttributes, sampleAudioFormat) }
+                            .getOrDefault(current.canBeSpatialized)
+                    } else {
+                        false
+                    }
+                    val usable = available && canSpat
+                    _state.value = current.copy(
+                        isSupportedByDevice = available,
+                        canBeSpatialized = canSpat,
+                        isFallbackToCrossfeed = !usable,
+                        isEnabled = appSpatialEnabled && usable && spat.isEnabled
+                    )
+                }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to setup Spatializer API: ${e.message}")
+            spatializer.addOnSpatializerStateChangedListener(appContext.mainExecutor, listener)
+            spatializerListener = listener
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to setup Spatializer API: ${t.message}")
             _state.value = SpatializerState(isSupportedByDevice = false, isFallbackToCrossfeed = true)
         }
     }
 
     fun updateSpatialAudioConfig(enabled: Boolean, preset: Int) {
+        appSpatialEnabled = enabled
         val currentState = _state.value
-        if (enabled && currentState.isSupportedByDevice && !currentState.isFallbackToCrossfeed) {
+        val canUsePlatform = currentState.isSupportedByDevice && currentState.canBeSpatialized
+        if (enabled && canUsePlatform) {
             _state.value = currentState.copy(
                 isEnabled = true,
                 activePreset = preset,
@@ -110,7 +140,7 @@ class SpatializerManager(private val context: Context) {
             _state.value = currentState.copy(
                 isEnabled = false,
                 activePreset = preset,
-                isFallbackToCrossfeed = true
+                isFallbackToCrossfeed = !canUsePlatform
             )
             if (enabled) {
                 Log.i(TAG, "Spatial Audio activated using Custom Crossfeed DSP fallback (preset=$preset)")
@@ -123,11 +153,11 @@ class SpatializerManager(private val context: Context) {
     fun release() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && spatializerListener != null) {
             try {
-                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                 val listener = spatializerListener as Spatializer.OnSpatializerStateChangedListener
                 audioManager.spatializer.removeOnSpatializerStateChangedListener(listener)
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to unregister Spatializer listener: ${e.message}")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to unregister Spatializer listener: ${t.message}")
             }
         }
         spatializerListener = null

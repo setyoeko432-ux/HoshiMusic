@@ -18,6 +18,9 @@ internal object TechnicalInfoFormatters {
     )
 
     private val WHITESPACE = Regex("\\s+")
+    private val BLUETOOTH_WORD = Regex("\\bBluetooth\\b", RegexOption.IGNORE_CASE)
+    private val USB_WORD = Regex("\\bUSB\\b", RegexOption.IGNORE_CASE)
+    private val DAC_WORD = Regex("\\bDAC\\b", RegexOption.IGNORE_CASE)
 
     private fun routeFallback(routeType: RouteType, original: String): String = when (routeType) {
         RouteType.HEADPHONES -> "Jack 3.5mm"
@@ -31,10 +34,10 @@ internal object TechnicalInfoFormatters {
         var cleaned = name
 
         if (routeType == RouteType.BLUETOOTH) {
-            cleaned = cleaned.replace("Bluetooth", "", ignoreCase = true)
+            cleaned = cleaned.replace(BLUETOOTH_WORD, "")
         } else if (routeType == RouteType.USB) {
-            cleaned = cleaned.replace("USB", "", ignoreCase = true)
-                .replace("DAC", "", ignoreCase = true)
+            cleaned = cleaned.replace(USB_WORD, "")
+                .replace(DAC_WORD, "")
         }
 
         // Nama bawaan Android penuh separator ("Bluetooth - FiiO FW5",
@@ -71,6 +74,7 @@ internal object TechnicalInfoFormatters {
     }
 
     fun formatKhz(hz: Int): String {
+        if (hz <= 0) return "Belum tersedia"
         val khz = hz / 1000f
         val formatted = if (khz % 1 == 0f) khz.toInt().toString() else khz.toString().replace(".", ",")
         return "$formatted kHz"
@@ -104,7 +108,10 @@ internal object TechnicalInfoFormatters {
     }
 
     fun formatMime(mime: String): String {
-        if (mime.isBlank() || mime == "unknown") return "DATA"
-        return mime.substringAfterLast("/").uppercase()
+        if (mime.isBlank() || mime.equals("unknown", ignoreCase = true)) return "DATA"
+        if (mime.equals("audio/*", ignoreCase = true)) return "AUDIO"
+        val sub = mime.substringAfterLast("/").trim()
+        if (sub.isBlank() || sub == "*") return "DATA"
+        return sub.uppercase()
     }
 }

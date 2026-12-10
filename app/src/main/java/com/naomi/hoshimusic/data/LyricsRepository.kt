@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import com.naomi.hoshimusic.data.db.HoshiDatabase
 import androidx.media3.common.util.UnstableApi
 import com.naomi.hoshimusic.data.db.LyricsCacheEntity
+import com.naomi.hoshimusic.data.lrc.LyricAnnotationType
 import com.naomi.hoshimusic.data.metadata.LrcLoader
 import com.naomi.hoshimusic.util.HoshiRomanizer
 import android.util.LruCache
@@ -24,6 +25,9 @@ import java.io.File
 /**
  * LyricsRepository (V10 - With Romanization & Translation)
  */
+private val LYRIC_WHITESPACE_REGEX = Regex("\\s+")
+private val LRC_TIMESTAMP_REGEX = Regex("\\[\\d+:\\d+[.:]\\d+\\]")
+
 @UnstableApi
 class LyricsRepository(private val context: Context) {
 
@@ -45,6 +49,25 @@ class LyricsRepository(private val context: Context) {
         memoryCache.evictAll() // Clear all to be safe, or we could filter by mediaId prefix
     }
 
+    suspend fun saveTranslationOverrides(mediaId: String, overrides: Map<Long, String>) {
+        if (overrides.isEmpty()) return
+        val toDelete = mutableListOf<Long>()
+        val toSave = mutableListOf<com.naomi.hoshimusic.data.db.TranslationOverrideEntity>()
+        overrides.forEach { (timestampMs, text) ->
+            if (text.isBlank()) {
+                toDelete.add(timestampMs)
+            } else {
+                toSave.add(com.naomi.hoshimusic.data.db.TranslationOverrideEntity(mediaId, timestampMs, text))
+            }
+        }
+        toDelete.forEach { overrideDao.deleteOverride(mediaId, it) }
+        if (toSave.isNotEmpty()) {
+            overrideDao.saveOverrides(toSave)
+        }
+        lyricsDao.deleteLyrics(mediaId)
+        memoryCache.evictAll()
+    }
+
     suspend fun getTranslationOverrides(mediaId: String) = overrideDao.getOverridesForSong(mediaId)
 
     suspend fun load(
@@ -53,13 +76,13 @@ class LyricsRepository(private val context: Context) {
         romanize: Boolean = true,
         useTranslation: Boolean = false
     ): LyricsResult = withContext(Dispatchers.IO) {
-        val sidecarData = findSidecarData(song, song.displayName.substringBeforeLast('.') + ".lrc")
-        val sidecarModified = sidecarData?.second ?: 0L
         val translationVersion = 1
-        
+        val sidecarName = song.displayName.substringBeforeLast('.') + ".lrc"
+        val sidecarData = findSidecarData(song, sidecarName)
+        val sidecarModified = sidecarData?.second ?: 0L
         val cacheKey = "${song.stableId}_${priority.name}_${romanize}_${useTranslation}_m${sidecarModified}_tr${translationVersion}_v${HoshiRomanizer.VERSION}_p${LrcParser.VERSION}"
-        
-        // Check memory cache first
+
+        // Check memory cache after resolving sidecarModified so edited sidecars invalidate cache
         memoryCache.get(cacheKey)?.let { return@withContext it }
 
         // [V16]: Refactor to allow override merge even on cache hits
@@ -74,8 +97,6 @@ class LyricsRepository(private val context: Context) {
         } else null
 
         if (result == null) {
-            val sidecarName = song.displayName.substringBeforeLast('.') + ".lrc"
-            
             if (priority == LyricSourcePriority.EXTERNAL_FIRST) {
                 val content = sidecarData?.first?.let(::readText) ?: loadLegacyExternal(song, sidecarName)
                 if (!content.isNullOrBlank()) {
@@ -137,7 +158,10 @@ class LyricsRepository(private val context: Context) {
                     line.copy(translation = correction)
                 } else line
             }
-            result = applySecondaryTranslation(result.copy(lines = linesWithOverrides))
+            result = result.copy(lines = linesWithOverrides)
+        }
+        if (useTranslation && result != null) {
+            result = applySecondaryTranslation(result)
         }
 
         val finalResult = result ?: LyricsResult(sourceName = null)
@@ -155,6 +179,7 @@ class LyricsRepository(private val context: Context) {
                 if (line.vocalEndMs > 0) put("vEnd", line.vocalEndMs)
                 if (line.translation != null) put("trans", line.translation)
                 if (line.romanizedText != null) put("rom", line.romanizedText)
+                if (line.annotationType != LyricAnnotationType.VOCAL) put("annType", line.annotationType.name)
                 if (line.tokens.isNotEmpty()) {
                     val tokensArray = JSONArray()
                     line.tokens.forEach { token ->
@@ -189,20 +214,25 @@ class LyricsRepository(private val context: Context) {
                             timestampMs = tObj.getLong("ts"),
                             text = tObj.getString("txt"),
                             endMs = tObj.getLong("end"),
-                            romanized = if (tObj.has("rom")) tObj.getString("rom") else null,
+                            romanized = if (tObj.has("rom") && !tObj.isNull("rom")) tObj.getString("rom") else null,
                             isMorphemeInterior = tObj.optBoolean("int", false)
                         )
                     )
                 }
             }
+            val annotationType = obj.optString("annType", "").let { name ->
+                if (name.isEmpty()) LyricAnnotationType.VOCAL
+                else runCatching { LyricAnnotationType.valueOf(name) }.getOrDefault(LyricAnnotationType.VOCAL)
+            }
             lines.add(LyricLine(
                 timestampMs = obj.getLong("ts"),
                 text = obj.getString("txt"),
                 tokens = tokens,
-                agent = if (obj.has("agent")) obj.getString("agent") else null,
+                agent = if (obj.has("agent") && !obj.isNull("agent")) obj.getString("agent") else null,
                 vocalEndMs = obj.optLong("vEnd", 0L),
-                translation = if (obj.has("trans")) obj.getString("trans") else null,
-                romanizedText = if (obj.has("rom")) obj.getString("rom") else null
+                translation = if (obj.has("trans") && !obj.isNull("trans")) obj.getString("trans") else null,
+                romanizedText = if (obj.has("rom") && !obj.isNull("rom")) obj.getString("rom") else null,
+                annotationType = annotationType
             ))
         }
         return lines
@@ -222,7 +252,7 @@ class LyricsRepository(private val context: Context) {
             }
 
             // [V18]: Sanitize mark before romanization engine
-            val cleanForRomanizer = rawText.replace("\uE000", "").trim()
+            val cleanForRomanizer = rawText.trim()
             val lineLang = HoshiRomanizer.detectLanguage(cleanForRomanizer)
 
             // Jangan paksa baris Latin/Inggris/Unknown masuk ke tokenizer Kuromoji
@@ -251,7 +281,7 @@ class LyricsRepository(private val context: Context) {
         // [3b] Penyatuan mesin JA: derive romanizedText dari morfem yang sama
         val lineRomanized = morphemes
             .joinToString(" ") { it.romaji ?: it.surface }
-            .replace(Regex("\\s+"), " ")
+            .replace(LYRIC_WHITESPACE_REGEX, " ")
             .trim()
         val lineHasRomaji = lineRomanized.isNotEmpty() && lineRomanized != normalizedText
 
@@ -271,16 +301,30 @@ class LyricsRepository(private val context: Context) {
             }
         }
 
-        var tOffset = 0
+        // Track cumulative normalized length across tokens so NFKC
+        // dakuten merging (e.g. "ｶ" + "ﾞ" -> "ガ") stays aligned with mOffset.
+        val cleanRawSb = StringBuilder()
+        var prevNormLen = 0
         val updatedTokens = line.tokens.map { token ->
-            val normalizedTokenLen = HoshiRomanizer.normalizeFullWidth(token.text).length
-            val tStart = tOffset
-            val tEnd = tOffset + normalizedTokenLen
+            val cleanToken = token.text
+            if (cleanRawSb.isEmpty()) {
+                cleanRawSb.append(cleanToken.trimStart())
+            } else {
+                cleanRawSb.append(cleanToken)
+            }
+            val currNormLen = HoshiRomanizer.normalizeFullWidth(cleanRawSb.toString()).length
+            val tStart = prevNormLen
+            val tEnd = currNormLen
+            prevNormLen = currNormLen
+
+            if (cleanToken.trim().isEmpty()) return@map token
+            if (tEnd <= tStart) {
+                val prevIdx = (tStart - 1).coerceAtLeast(0)
+                val inMorpheme = morphemeRanges.any { it.first.contains(prevIdx) }
+                return@map if (inMorpheme) token.copy(romanized = null, isMorphemeInterior = true) else token
+            }
+
             val tRange = IntRange(tStart, tEnd - 1)
-            tOffset = tEnd
-
-            if (token.text.trim().isEmpty()) return@map token
-
             val overlaps = morphemeRanges.filter { it.first.first <= tRange.last && it.first.last >= tRange.first }
             if (overlaps.isEmpty()) return@map token
 
@@ -307,6 +351,8 @@ class LyricsRepository(private val context: Context) {
     }
 
     private fun applyGenericRomanization(line: LyricLine, rawText: String, lang: RomanizationLanguage): LyricLine {
+        if (lang == RomanizationLanguage.JA) return applyJaRomanization(line, rawText)
+
         val romanized = romanizeFragment(rawText, lang)
         val lineHasRomaji = romanized.isNotBlank() && !romanized.equals(rawText, ignoreCase = true)
 
@@ -352,7 +398,16 @@ class LyricsRepository(private val context: Context) {
         }
 
     private fun applySecondaryTranslation(result: LyricsResult): LyricsResult =
-        result.copy(lines = applySecondaryTranslationLines(result.lines))
+        result.copy(
+            lines = result.lines.map { line ->
+                val translated = line.translation?.trim()
+                if (translated.isNullOrBlank() && line.text.contains("|")) {
+                    line.copy(text = line.text.substringBefore("|").trim())
+                } else {
+                    line
+                }
+            }
+        )
 
     private fun romanizeFragment(text: String, lang: RomanizationLanguage): String =
         when (lang) {
@@ -367,10 +422,15 @@ class LyricsRepository(private val context: Context) {
         }.trim()
 
     private fun loadLegacyExternal(song: Song, sidecarName: String): String? {
-        return song.absolutePath?.let(::File)?.parentFile?.resolve(sidecarName)?.let(LrcLoader::loadSmart)
+        return song.absolutePath?.let(::File)?.parentFile?.resolve(sidecarName)?.let(LrcLoader::loadRaw)
     }
 
     private fun loadDeepMetadata(song: Song): LyricsResult? {
+        // Fast-path: use embedded lyrics already cached on Song entity without re-opening file tags
+        if (!song.embeddedLyrics.isNullOrBlank()) {
+            return parseEmbeddedLyricsText(song.embeddedLyrics, song.detectedLanguage)
+        }
+
         val tag = TagMetadataReader.read(context, song.contentUri) ?: return null
 
         // 1. Priority: Official Synchronized SYLT binary frame
@@ -391,27 +451,30 @@ class LyricsRepository(private val context: Context) {
 
         // 2. Fallback: Merged TagEngine lyrics (USLT, LYRICS, SYNCEDLYRICS, etc.)
         if (!tag.lyrics.isNullOrBlank()) {
-            val lines = LrcParser.parse(tag.lyrics, lang = song.detectedLanguage)
-
-            // [Smart Auto-Detect]: Check for LRC timestamps (e.g. [00:00.00] or [00:00:00])
-            val hasLrcTimestamps = tag.lyrics.contains(Regex("\\[\\d+:\\d+[.:]\\d+\\]"))
-
-            val isStatic = lines.isNotEmpty() && lines.all { it.timestampMs < lines.size } && !hasLrcTimestamps
-
-            val sourceName = when {
-                hasLrcTimestamps -> "Embedded (Synchronized)"
-                isStatic -> "Embedded (Static)"
-                else -> "Embedded"
-            }
-
-            return LyricsResult(
-                lines = lines,
-                plainText = tag.lyrics,
-                sourceName = sourceName
-            )
+            return parseEmbeddedLyricsText(tag.lyrics, song.detectedLanguage)
         }
 
         return null
+    }
+
+    private fun parseEmbeddedLyricsText(lyrics: String, lang: RomanizationLanguage): LyricsResult {
+        val lines = LrcParser.parse(lyrics, lang = lang)
+
+        // [Smart Auto-Detect]: Check for LRC timestamps (e.g. [00:00.00] or [00:00:00])
+        val hasLrcTimestamps = LRC_TIMESTAMP_REGEX.containsMatchIn(lyrics)
+        val isStatic = lines.isNotEmpty() && lines.all { it.timestampMs < lines.size } && !hasLrcTimestamps
+
+        val sourceName = when {
+            hasLrcTimestamps -> "Embedded (Synchronized)"
+            isStatic -> "Embedded (Static)"
+            else -> "Embedded"
+        }
+
+        return LyricsResult(
+            lines = lines,
+            plainText = lyrics,
+            sourceName = sourceName
+        )
     }
 
     private fun findSidecarData(song: Song, sidecarName: String): Pair<Uri, Long>? {
@@ -433,7 +496,7 @@ class LyricsRepository(private val context: Context) {
     }.getOrNull()
 
     internal fun LyricLine.originalLyricText(): String {
-        val cleanText = text.replace("\uE000", "").trim()
+        val cleanText = text.trim()
         return cleanText.substringBefore("|").trim()
     }
 }

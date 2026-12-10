@@ -22,7 +22,7 @@ internal object LrcNormalizer {
     private val SEPARATOR_REGEX = Regex("^(?:—+|…+|\\.{2,}|[*\\-]{3,})$")
 
     fun isInstrumental(text: String): Boolean {
-        val clean = text.trim().replace("\uE000", "")
+        val clean = text.trim()
         return clean == INSTRUMENTAL_MARKER ||
                 clean == "♪ • • •" ||
                 clean == "•••" ||
@@ -30,12 +30,12 @@ internal object LrcNormalizer {
     }
 
     fun isSectionLabel(text: String): Boolean {
-        val clean = text.trim().replace("\uE000", "")
+        val clean = text.trim()
         return SECTION_LABEL_REGEX.matches(clean)
     }
 
     fun isSeparator(text: String): Boolean {
-        val clean = text.trim().replace("\uE000", "")
+        val clean = text.trim()
         return SEPARATOR_REGEX.matches(clean)
     }
 

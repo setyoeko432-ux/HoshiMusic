@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class PlaybackStateStore(context: Context) {
-    private val preferences = context.getSharedPreferences(
+    private val preferences = context.applicationContext.getSharedPreferences(
         "playback_state",
         Context.MODE_PRIVATE,
     )
@@ -22,6 +22,9 @@ internal class PlaybackStateStore(context: Context) {
             for (index in 0 until player.mediaItemCount) {
                 val item = player.getMediaItemAt(index)
                 val metadata = item.mediaMetadata
+                val audioUri = metadata.extras?.getString("hoshi.audio_uri")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: item.localConfiguration?.uri?.toString().orEmpty()
                 queue.put(
                     JSONObject()
                         .put("id", item.mediaId)
@@ -29,7 +32,7 @@ internal class PlaybackStateStore(context: Context) {
                         .put("artist", metadata.artist?.toString().orEmpty())
                         .put("album", metadata.albumTitle?.toString().orEmpty())
                         .put("artwork", metadata.artworkUri?.toString().orEmpty())
-                        .put("audio_uri", metadata.extras?.getString("hoshi.audio_uri").orEmpty())
+                        .put("audio_uri", audioUri)
                 )
             }
             val position = player.currentPosition
@@ -46,6 +49,19 @@ internal class PlaybackStateStore(context: Context) {
         }
     }
 
+    fun savePosition(player: Player) {
+        runCatching {
+            val position = player.currentPosition
+                .takeUnless { it == C.TIME_UNSET }
+                ?.coerceAtLeast(0L)
+                ?: 0L
+            preferences.edit()
+                .putInt(KEY_INDEX, player.currentMediaItemIndex.coerceAtLeast(0))
+                .putLong(KEY_POSITION, position)
+                .apply()
+        }
+    }
+
     fun restore(player: Player) {
         val rawQueue = preferences.getString(KEY_QUEUE, null) ?: return
         runCatching {
@@ -55,23 +71,28 @@ internal class PlaybackStateStore(context: Context) {
                     val entry = json.getJSONObject(index)
                     val mediaId = entry.optString("id")
                     if (mediaId.isBlank()) continue
+                    val title = entry.optString("title").ifBlank { "Tanpa judul" }
+                    val artist = entry.optString("artist").ifBlank { "Artis tidak diketahui" }
+                    val album = entry.optString("album").ifBlank { "Album tidak diketahui" }
                     val metadataBuilder = MediaMetadata.Builder()
-                        .setTitle(entry.optString("title", "Tanpa judul"))
-                        .setArtist(entry.optString("artist", "Artis tidak diketahui"))
-                        .setAlbumTitle(entry.optString("album", "Album tidak diketahui"))
+                        .setTitle(title)
+                        .setArtist(artist)
+                        .setAlbumTitle(album)
                     entry.optString("artwork")
                         .takeIf(String::isNotBlank)
                         ?.let { metadataBuilder.setArtworkUri(Uri.parse(it)) }
                     val audioUri = entry.optString("audio_uri")
-                    if (!audioUri.startsWith("content://")) continue
-                    
+                    if (audioUri.isBlank()) continue
+                    val parsedUri = Uri.parse(audioUri)
+                    if (parsedUri.scheme.isNullOrBlank()) continue
+
                     val extras = Bundle().apply {
                         putString("hoshi.audio_uri", audioUri)
                     }
                     add(
                         MediaItem.Builder()
                             .setMediaId(mediaId)
-                            .setUri(Uri.parse(audioUri))
+                            .setUri(parsedUri)
                             .setMediaMetadata(metadataBuilder.setExtras(extras).build())
                             .build()
                     )

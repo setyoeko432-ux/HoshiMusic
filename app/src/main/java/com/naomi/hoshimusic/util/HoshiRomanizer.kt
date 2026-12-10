@@ -25,7 +25,11 @@ object HoshiRomanizer {
 
     // Deteksi karakter penanda khusus Mandarin (Simplified & Traditional)
     // PERBAIKAN: Karakter duplikat '为' dihapus (Audit R2)
-    private val CHINESE_MARKERS = Regex("[们这说国现没时间发长关东门车见這們說國學發關點讓靜邊聽麼裡为与业丝两严个]")
+    private val CHINESE_MARKERS = Regex("[们这说现时间发长关东门车见這們說國學發關點讓靜邊聽麼裡为业丝两严个]")
+    private val INSTRUMENTAL_KEYWORD_REGEX = Regex(
+        "\\b(instrumental|karaoke|off vocal|backing track|no vocal|minus one|piano version|instrumental version)\\b",
+        RegexOption.IGNORE_CASE
+    )
 
     private val ENGLISH_MARKERS = Regex("\\b(the|and|you|that|was|for|are|with|his|they|this|from|have|been|which|she|had|were|can|will|but|what|all|when|there|her|make|out|about|down|day|one|did|get|come|now|like)\\b", RegexOption.IGNORE_CASE)
 
@@ -139,18 +143,40 @@ object HoshiRomanizer {
     )
 
     /**
-     * [2b] Handle iteration marks (々, ゝ, ゞ) post-tokenize.
+     * [2b] Handle iteration marks (々, ゝ, ゞ, ヽ, ヾ) post-tokenize.
      */
     private fun handleIterationMarks(surface: String, lastReading: String?): String? {
         if (surface.isEmpty() || lastReading == null || lastReading == "*") return null
-        return when (surface[0]) {
-            '々' -> lastReading // Duplikasi unvoiced sebagai fallback aman
-            'ゝ' -> lastReading.lastOrNull()?.toString()
-            'ゞ' -> {
-                val lastChar = lastReading.lastOrNull() ?: return null
-                VOICING_MAP[lastChar]?.toString() ?: lastChar.toString()
+        val mark = surface[0]
+        if (mark == '々') return lastReading
+        if (mark != 'ゝ' && mark != 'ゞ' && mark != 'ヽ' && mark != 'ヾ') return null
+
+        val voiced = mark == 'ゞ' || mark == 'ヾ'
+        var endIdx = lastReading.length - 1
+        while (endIdx >= 0 && (lastReading[endIdx] == 'ー' || lastReading[endIdx] == 'ッ' || lastReading[endIdx] == 'っ')) {
+            endIdx--
+        }
+        if (endIdx < 0) return null
+
+        val lastChar = lastReading[endIdx]
+        val isSmallKana = lastChar in "ャュョァィゥェォヮ"
+        if (isSmallKana && endIdx > 0) {
+            val digraph = katakanaOf(lastReading.substring(endIdx - 1, endIdx + 1))
+            if (digraph in KANA_TO_ROMAJI) {
+                return if (voiced) {
+                    val base = digraph[0]
+                    (VOICING_MAP[base] ?: base).toString() + digraph[1]
+                } else {
+                    digraph
+                }
             }
-            else -> null
+        }
+        if (lastChar in "ャュョ") return null
+
+        return if (voiced) {
+            (VOICING_MAP[lastChar] ?: lastChar).toString()
+        } else {
+            lastChar.toString()
         }
     }
 
@@ -164,15 +190,7 @@ object HoshiRomanizer {
         if (combinedText.isBlank()) return RomanizationLanguage.UNKNOWN
 
         // 1. Heuristik Instrumental: Prioritas tinggi
-        val textLower = combinedText.lowercase()
-        val isInstrumentalKeyword = textLower.contains("instrumental") || 
-            textLower.contains("karaoke") || 
-            textLower.contains("off vocal") || 
-            textLower.contains("backing track") ||
-            textLower.contains("no vocal") || 
-            textLower.contains("minus one") ||
-            textLower.contains("piano version") ||
-            textLower.contains("instrumental version")
+        val isInstrumentalKeyword = INSTRUMENTAL_KEYWORD_REGEX.containsMatchIn(combinedText)
 
         var hasKana = false
         var hasHangul = false
@@ -204,8 +222,10 @@ object HoshiRomanizer {
                 Character.UnicodeBlock.HIRAGANA,
                 Character.UnicodeBlock.KATAKANA,
                 Character.UnicodeBlock.KATAKANA_PHONETIC_EXTENSIONS -> {
-                    hasKana = true
-                    kanaCount++
+                    if (codePoint != 0x30FC && codePoint != 0x30FB) {
+                        hasKana = true
+                        kanaCount++
+                    }
                 }
                 Character.UnicodeBlock.HANGUL_SYLLABLES,
                 Character.UnicodeBlock.HANGUL_JAMO,
@@ -310,7 +330,7 @@ object HoshiRomanizer {
             effective = resolveAmbiguousHan(songLanguageHint)
         }
 
-        val cacheKey = "$effective|$workingText"
+        val cacheKey = "$effective|$text"
         resultCache[cacheKey]?.let { return it }
 
         if (effective == RomanizationLanguage.LATIN ||
@@ -431,29 +451,30 @@ object HoshiRomanizer {
                 reading
             }
 
-            tokens.mapIndexed { idx, token ->
-                val reading = resolvedReadings[idx]
-                val effectiveReading = if (reading != null && (reading.endsWith('ッ') || reading.endsWith('っ'))) {
-                    val nextKana = resolvedReadings.getOrNull(idx + 1)
-                    val nextRomaji = nextKana?.let { kanaRomajiAt(it, 0)?.first }
-                    val cons = nextRomaji?.firstOrNull { it !in "aiueo" }
-                    if (cons != null) {
-                        val doubled = if (cons == 'c') 't' else cons
-                        reading.dropLast(1) + doubled
-                    } else {
-                        reading
-                    }
-                } else {
-                    reading
+            val mergedTokens = mutableListOf<ReadingToken>()
+            var idx = 0
+            while (idx < tokens.size) {
+                var surface = tokens[idx].surface
+                var reading = resolvedReadings[idx]
+
+                while (reading != null && (reading.endsWith('ッ') || reading.endsWith('っ'))) {
+                    val nextReading = resolvedReadings.getOrNull(idx + 1) ?: break
+                    val nextRomaji = kanaRomajiAt(nextReading, 0)?.first
+                    val cons = nextRomaji?.firstOrNull { it !in "aiueo" } ?: break
+                    idx++
+                    surface += tokens[idx].surface
+                    reading += nextReading
                 }
 
-                val romaji = effectiveReading?.let { katakanaToRomaji(it) }
-                    ?: if (containsKana(token.surface)) {
-                        katakanaToRomaji(katakanaOf(token.surface)).takeIf { it.isNotBlank() }
+                val romaji = reading?.let { katakanaToRomaji(it) }
+                    ?: if (containsKana(surface)) {
+                        katakanaToRomaji(katakanaOf(surface)).takeIf { it.isNotBlank() }
                     } else null
 
-                ReadingToken(token.surface, reading, romaji)
+                mergedTokens.add(ReadingToken(surface, reading, romaji))
+                idx++
             }
+            mergedTokens
         }.getOrDefault(emptyList())
     }
 
@@ -464,7 +485,7 @@ object HoshiRomanizer {
     private fun isAllKana(text: String): Boolean = text.isNotEmpty() && text.all {
         it.code in 0x3041..0x309F || // Hiragana
         it.code in 0x30A1..0x30FA || // Katakana
-        it == 'ー' || it == '々' || it == 'ゝ' || it == 'ゞ'
+        it == 'ー' || it == '々' || it == 'ゝ' || it == 'ゞ' || it == 'ヽ' || it == 'ヾ'
     }
 
     /** Hiragana → katakana (geser +0x60); karakter lain diteruskan. */
@@ -543,7 +564,7 @@ object HoshiRomanizer {
                     val next = kanaRomajiAt(normalized, i + 1)?.first.orEmpty()
                     when (val cons = next.firstOrNull { it !in "aiueo" }) {
                         'c' -> sb.append('t')
-                        null -> sb.append(if (sb.isEmpty()) c else '\'')
+                        null -> sb.append(if (sb.isEmpty() && normalized.getOrNull(i + 1) == 'ー') c else '\'')
                         else -> sb.append(cons)
                     }
                 }

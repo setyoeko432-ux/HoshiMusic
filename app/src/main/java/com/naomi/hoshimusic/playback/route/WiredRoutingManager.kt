@@ -11,11 +11,15 @@ import android.os.Looper
  * Mendeteksi perangkat audio kabel (3.5mm/USB) untuk kebutuhan perutean Bit-Perfect.
  */
 class WiredRoutingManager(
-    private val context: Context,
+    context: Context,
     private val onRoutingChanged: (AudioDeviceInfo?) -> Unit
 ) {
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val handler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var registered = false
 
     private val callback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
@@ -28,17 +32,21 @@ class WiredRoutingManager(
     }
 
     fun register() {
+        if (registered) return
+        registered = true
         audioManager.registerAudioDeviceCallback(callback, handler)
         evaluateRouting()
     }
 
     fun unregister() {
+        if (!registered) return
+        registered = false
         audioManager.unregisterAudioDeviceCallback(callback)
     }
 
     fun evaluateRouting() {
         val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        
+
         // Prioritas perutean eksplisit untuk Bit-Perfect: USB > Wired Headphones/Headset
         val preferredDevice = devices.firstOrNull { it.type in USB_TYPES }
             ?: devices.firstOrNull { it.type in WIRED_TYPES }

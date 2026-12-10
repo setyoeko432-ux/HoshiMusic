@@ -2,6 +2,7 @@ package com.naomi.hoshimusic.playback.dsp
 
 import com.naomi.hoshimusic.util.DiagLog
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -26,7 +27,11 @@ class DspNativeEngine(private val tag: String) {
     @Volatile
     private var handle: Long = 0L
 
-    private val handleAtomic = AtomicLong(0L)
+    @PublishedApi
+    internal val handleAtomic = AtomicLong(0L)
+
+    @PublishedApi
+    internal val activeNativeCalls = AtomicInteger(0)
 
     @Volatile
     var isInitialized: Boolean = false
@@ -52,6 +57,7 @@ class DspNativeEngine(private val tag: String) {
      * Dipanggil dari `onConfigure` supaya telemetry bisa melaporkan
      * "initialized" bahkan saat negosiasi format masih berjalan.
      */
+    @Synchronized
     fun ensureCreated(): Long {
         if (isReleased) return 0L
         if (handle == 0L) {
@@ -68,16 +74,21 @@ class DspNativeEngine(private val tag: String) {
      * idempoten untuk sample rate yang sama.
      */
     fun init(rate: Int): Boolean {
-        val h = handleAtomic.get()
-        if (h == 0L || isReleased) return false
         if (rate < 8000 || rate > 768000) {
             DiagLog.e(tag, "sample rate di luar rentang native: $rate")
             return false
         }
-        if (!safeCall { nativeInit(h, rate) }) return false
-        sampleRate = rate
-        isInitialized = true
-        return true
+        activeNativeCalls.incrementAndGet()
+        return try {
+            val h = handleAtomic.get()
+            if (h == 0L || isReleased) return false
+            if (!safeCall { nativeInit(h, rate) }) return false
+            sampleRate = rate
+            isInitialized = true
+            true
+        } finally {
+            activeNativeCalls.decrementAndGet()
+        }
     }
 
     /**
@@ -99,17 +110,28 @@ class DspNativeEngine(private val tag: String) {
      * sendiri; untuk `directBuffer` milik converter, nilainya selalu 0.
      */
     fun process(buffer: ByteBuffer, offsetBytes: Int, lengthBytes: Int) {
-        val h = handleAtomic.get()
-        if (h == 0L || !isInitialized || lengthBytes < 8) return
-        // Sengaja tanpa safeNativeCall: handle sudah divalidasi di atas,
-        // dan try/catch per buffer menambah biaya di jalur audio.
-        nativeProcess(h, buffer, lengthBytes, offsetBytes)
+        if (lengthBytes < 8) return
+        activeNativeCalls.incrementAndGet()
+        try {
+            val h = handleAtomic.get()
+            if (h == 0L || !isInitialized || isReleased) return
+            // Sengaja tanpa safeNativeCall: handle sudah divalidasi di atas,
+            // dan try/catch per buffer menambah biaya di jalur audio.
+            nativeProcess(h, buffer, lengthBytes, offsetBytes)
+        } finally {
+            activeNativeCalls.decrementAndGet()
+        }
     }
 
     fun flush(): Boolean {
-        val h = handleAtomic.get()
-        if (h == 0L || !isInitialized) return false
-        return safeCall { nativeFlush(h) }
+        activeNativeCalls.incrementAndGet()
+        return try {
+            val h = handleAtomic.get()
+            if (h == 0L || !isInitialized || isReleased) return false
+            safeCall { nativeFlush(h) }
+        } finally {
+            activeNativeCalls.decrementAndGet()
+        }
     }
 
     /**
@@ -125,53 +147,32 @@ class DspNativeEngine(private val tag: String) {
      * mungkin ada panggilan `process()` yang sedang berjalan.
      */
     fun reset(): Boolean {
-        drainPendingDelete()
-        val h = handleAtomic.get()
-        val ok = if (h != 0L && isInitialized) safeCall { nativeReset(h) } else false
-        isInitialized = false
-        return ok
-    }
-
-    /**
-     * Handle yang ditandai untuk dihapus, menunggu giliran audio thread.
-     */
-    @Volatile
-    private var pendingDelete = 0L
-
-    /**
-     * Melakukan `delete` yang tertunda. Hanya boleh dipanggil dari audio thread.
-     */
-    private fun drainPendingDelete() {
-        val h = pendingDelete
-        if (h == 0L) return
-        pendingDelete = 0L
-        runCatching { nativeRelease(h) }
-    }
-
-    /**
-     * Lepas handle.
-     *
-     * [FIX-6] `release()` dipanggil dari service (bukan audio thread). Kalau
-     * `delete` dilakukan di sini, ada jendela use-after-free: audio thread bisa
-     * sedang berada di dalam `process()` memakai handle yang sama.
-     *
-     * Jadi `release()` hanya MENANDA handle, dan memory dibebaskan
-     * nanti oleh `drainPendingDelete()` yang dipanggil dari `reset()` pada
-     * audio thread. Handle langsung dinonaktifkan agar tidak ada pemanggilan
-     * baru yang memakainya.
-     */
-    fun release() {
-        val h = handleAtomic.get()
-        if (h == 0L || isReleased) {
-            handle = 0L
-            handleAtomic.set(0L)
-            return
+        activeNativeCalls.incrementAndGet()
+        return try {
+            val h = handleAtomic.get()
+            val ok = if (h != 0L && isInitialized && !isReleased) safeCall { nativeReset(h) } else false
+            isInitialized = false
+            ok
+        } finally {
+            activeNativeCalls.decrementAndGet()
         }
+    }
+
+    /**
+     * Lepas handle dengan aman tanpa memory leak maupun use-after-free.
+     */
+    @Synchronized
+    fun release() {
         isReleased = true
         isInitialized = false
         handle = 0L
-        handleAtomic.set(0L)
-        pendingDelete = h
+        val h = handleAtomic.getAndSet(0L)
+        if (h != 0L) {
+            while (activeNativeCalls.get() > 0) {
+                Thread.yield()
+            }
+            runCatching { nativeRelease(h) }
+        }
     }
 
     // ------------------------------------------------------- setter native
@@ -200,20 +201,25 @@ class DspNativeEngine(private val tag: String) {
 
     /** Snapshot telemetry, atau null kalau mesin belum hidup. */
     fun telemetry(): DspTelemetry? {
-        val h = handleAtomic.get()
-        if (h == 0L || isReleased) return null
+        activeNativeCalls.incrementAndGet()
         return try {
+            val h = handleAtomic.get()
+            if (h == 0L || isReleased) return null
             nativeGetTelemetrySnapshot(h)
         } catch (e: UnsatisfiedLinkError) {
             null
+        } finally {
+            activeNativeCalls.decrementAndGet()
         }
     }
 
     // -------------------------------------------------------------- internal
 
     private inline fun withHandle(label: String, block: (Long) -> Unit): Boolean {
-        val h = handleAtomic.get()
-        if (h == 0L || !isInitialized || isReleased) {
+        activeNativeCalls.incrementAndGet()
+        try {
+            val h = handleAtomic.get()
+            if (h == 0L || isReleased) {
             // [DEFECT 3] Dulu kondisi ini `return false` tanpa jejak apa pun.
             //
             // `isInitialized` hanya jadi true di dalam
@@ -240,9 +246,12 @@ class DspNativeEngine(private val tag: String) {
                     "initialized=$isInitialized released=$isReleased " +
                     "(total dilewati=$droppedSetters) — configure belum selesai"
             )
-            return false
+                return false
+            }
+            return safeCall { block(h) }
+        } finally {
+            activeNativeCalls.decrementAndGet()
         }
-        return safeCall { block(h) }
     }
 
     /** Berapa banyak setter yang hilang karena mesin belum di-init. */
@@ -300,6 +309,7 @@ class DspNativeEngine(private val tag: String) {
          * sebelum instance pertama dipakai, sementara handle baru dibuat
          * jauh kemudian saat negosiasi format.
          */
+        @Synchronized
         fun ensureLibraryLoaded() {
             if (libraryLoadAttempted) return
             libraryLoadAttempted = true
@@ -331,6 +341,7 @@ class DspNativeEngine(private val tag: String) {
  * membuat `libraryLoaded` jadi `lateinit` yang hanya bisa di-set sekali.
  */
 internal object DspNativeLib {
+    @Volatile
     @JvmStatic
     var libraryLoaded: Boolean = false
 }

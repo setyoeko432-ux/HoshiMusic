@@ -28,11 +28,14 @@ class EmbeddedArtworkLoader(private val context: Context) {
             if (bitmap != null) return@withContext bitmap
         }
 
-        // 2. Try as image URI first
-        val fromImageUri = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { decodeSampledBitmap(it) }
-        }.getOrNull()
-        if (fromImageUri != null) return@withContext fromImageUri
+        // 2. Try as image URI first (skip stream decode for audio/* MIME)
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (mime == null || !mime.startsWith("audio/", ignoreCase = true)) {
+            val fromImageUri = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { decodeSampledBitmap(it) }
+            }.getOrNull()
+            if (fromImageUri != null) return@withContext fromImageUri
+        }
 
         // 3. Fallback to embedded picture in audio
         return@withContext extractEmbedded(uri)
@@ -55,6 +58,7 @@ class EmbeddedArtworkLoader(private val context: Context) {
     private fun decodeSampledBitmap(data: ByteArray): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
         options.inSampleSize = calculateInSampleSize(options, MAX_DIMENSION, MAX_DIMENSION)
         options.inJustDecodeBounds = false
         return BitmapFactory.decodeByteArray(data, 0, data.size, options)
@@ -67,6 +71,7 @@ class EmbeddedArtworkLoader(private val context: Context) {
             
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeStream(buffered, null, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) return null
             
             buffered.reset()
             options.inSampleSize = calculateInSampleSize(options, MAX_DIMENSION, MAX_DIMENSION)
@@ -85,7 +90,7 @@ class EmbeddedArtworkLoader(private val context: Context) {
         if (height > reqHeight || width > reqWidth) {
             val halfHeight: Int = height / 2
             val halfWidth: Int = width / 2
-            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+            while (halfHeight / inSampleSize >= reqHeight || halfWidth / inSampleSize >= reqWidth) {
                 inSampleSize *= 2
             }
         }

@@ -4,6 +4,18 @@ Semua entri ditulis berdasarkan `git diff` terhadap working tree, bukan hasil as
 
 ---
 
+## 1.5.0 — 10 Des 2026
+
+`versionCode` 22 → **23**
+
+- **Pemutaran Bluetooth Lebih Stabil:** Memperbaiki bug playback pada headset/speaker Bluetooth.
+- **Material 3 Expressive UI:** Desain Beranda, Koleksi, Pencarian, dan Pengaturan diperbarui dengan warna latar belakang abu-abu gelap lembut.
+- **Mode Perangkat Ringan (Low Device Feature):** Mengurangi animasi dan efek render untuk perangkat spesifikasi ringan.
+- **Navigasi & Gestur Responsif:** Optimasi geser pada MiniPlayer, Now Playing, dan daftar lagu.
+- **Penyegaran Playlist & Beranda:** Tampilan Quick Picks, kolase sampul 2x2, serta Koleksi Pintar (Favorit & Baru Ditambahkan).
+
+---
+
 ## 1.4.7 — 27 Sep 2026
 
 `versionCode` 21 → **22**

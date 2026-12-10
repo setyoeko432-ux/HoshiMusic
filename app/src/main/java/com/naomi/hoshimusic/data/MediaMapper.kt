@@ -34,7 +34,7 @@ object MediaMapper {
             bitrate = if (useFreshTechnical) song.bitrate else existing.bitrate,
             sampleRate = if (useFreshTechnical) song.sampleRate else existing.sampleRate,
             bitDepth = if (useFreshTechnical) song.bitDepth else existing.bitDepth,
-            channels = if (useFreshTechnical) song.channels ?: 2 else existing.channels ?: 2,
+            channels = if (useFreshTechnical) song.channels else existing.channels,
             format = if (useFreshTechnical) song.format else existing.format,
             container = if (useFreshTechnical) song.container else existing.container,
             codec = if (useFreshTechnical) song.codec else existing.codec,
@@ -45,7 +45,7 @@ object MediaMapper {
             metadataFailureReason = if (useFreshStatus) song.metadataFailureReason else existing.metadataFailureReason,
             metadataScannedAt = if (useFreshStatus) song.metadataScannedAt else existing.metadataScannedAt,
 
-            absolutePath = existing.absolutePath ?: song.absolutePath,
+            absolutePath = song.absolutePath ?: existing.absolutePath,
             isrc = song.isrc ?: existing.isrc,
             recordLabel = song.recordLabel ?: existing.recordLabel,
             composer = song.composer ?: existing.composer,
@@ -56,6 +56,7 @@ object MediaMapper {
             replayGainAlbum = song.replayGainAlbum ?: existing.replayGainAlbum,
             analyzedGainDb = existing.analyzedGainDb,
             analyzedPeakDb = existing.analyzedPeakDb,
+            analysisStatus = existing.analysisStatus,
             
             embeddedLyrics = song.embeddedLyrics ?: existing.embeddedLyrics,
             lastScannedMs = existing.lastScannedMs,
@@ -89,6 +90,8 @@ object MediaMapper {
         absolutePath = song.absolutePath,
         isrc = song.isrc, recordLabel = song.recordLabel,
         composer = song.composer, releaseYear = song.year, bpm = song.bpm,
+        replayGainTrack = song.replayGainTrack,
+        replayGainAlbum = song.replayGainAlbum,
         channels = song.channels
     )
 
@@ -132,7 +135,7 @@ object MediaMapper {
             bitrate = entity.bitrate,
             sampleRate = entity.sampleRate,
             bitDepth = entity.bitDepth,
-            channels = entity.channels ?: 2,
+            channels = entity.channels,
             format = entity.format,
             container = entity.container,
             codec = entity.codec,
@@ -155,6 +158,8 @@ object MediaMapper {
             bpm = entity.bpm,
             year = entity.releaseYear,
             composer = entity.composer,
+            replayGainTrack = entity.replayGainTrack,
+            replayGainAlbum = entity.replayGainAlbum,
             analyzedGainDb = entity.analyzedGainDb,
             embeddedLyrics = entity.embeddedLyrics,
             hasLyrics = !entity.embeddedLyrics.isNullOrBlank(),
@@ -181,6 +186,19 @@ object MediaMapper {
             uriString ?: "fallback:${System.nanoTime()}:${meta.title ?: "unknown"}"
         }
 
+        val audioUri = extras?.getString("hoshi.audio_uri")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { Uri.parse(it) }
+        val sampleRate = if (extras != null && extras.containsKey("hoshi.sample_rate")) {
+            extras.getInt("hoshi.sample_rate").takeIf { it > 0 }
+        } else null
+        val bitDepth = if (extras != null && extras.containsKey("hoshi.bit_depth")) {
+            extras.getInt("hoshi.bit_depth").takeIf { it > 0 }
+        } else null
+        val detectedLanguage = extras?.getString("hoshi.language")
+            ?.toRomanizationLanguage()
+            ?: RomanizationLanguage.UNKNOWN
+
         return Song(
             id = extras?.getLong("media_store_id", -1L) ?: -1L,
             albumId = albumId,
@@ -190,7 +208,7 @@ object MediaMapper {
             album = meta.albumTitle?.toString() ?: "Album tidak diketahui",
             genre = "",
             durationMs = 0,
-            contentUri = item.localConfiguration?.uri ?: Uri.EMPTY,
+            contentUri = item.localConfiguration?.uri ?: audioUri ?: Uri.EMPTY,
             artworkUri = meta.artworkUri,
             folder = "",
             relativePath = "",
@@ -201,10 +219,16 @@ object MediaMapper {
             dateAddedMs = 0,
             mimeType = "",
             bitrate = null,
-            sampleRate = null,
-            bitDepth = null,
-            format = null,
-            fileSize = 0
+            sampleRate = sampleRate,
+            bitDepth = bitDepth,
+            format = extras?.getString("hoshi.format")?.takeIf { it.isNotBlank() },
+            container = extras?.getString("hoshi.container")?.takeIf { it.isNotBlank() },
+            codec = extras?.getString("hoshi.codec")?.takeIf { it.isNotBlank() },
+            isFormatVerified = extras?.getBoolean("hoshi.is_verified", false) ?: false,
+            fileSize = 0,
+            detectedLanguage = detectedLanguage,
+            romanizedTitle = extras?.getString("hoshi.romanized_title")?.takeIf { it.isNotBlank() },
+            romanizedArtist = extras?.getString("hoshi.romanized_artist")?.takeIf { it.isNotBlank() }
         )
     }
 

@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.naomi.hoshimusic.data.*
@@ -30,11 +31,15 @@ import com.naomi.hoshimusic.ui.components.FastBlurMiniPlayer
 import com.naomi.hoshimusic.ui.library.*
 import com.naomi.hoshimusic.ui.settings.TranslationWorkbenchScreen
 import com.naomi.hoshimusic.ui.motion.AppMotion
+import com.naomi.hoshimusic.ui.navigation.HoshiNavigationBar
+import com.naomi.hoshimusic.ui.navigation.HoshiNavigationRail
 import com.naomi.hoshimusic.ui.navigation.MainScreen
 import com.naomi.hoshimusic.ui.navigation.TopCircleButton
+import com.naomi.hoshimusic.ui.navigation.TopSearchPillButton
 import com.naomi.hoshimusic.ui.player.ForcedLandscapeScreen
 import com.naomi.hoshimusic.ui.player.NowPlayingScreen
 import com.naomi.hoshimusic.ui.util.LockScreenOrientation
+import kotlinx.coroutines.launch
 
 @androidx.media3.common.util.UnstableApi
 @Composable
@@ -52,6 +57,8 @@ internal fun HoshiMusicApp(
     onCreatePlaylist: (String, List<String>) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onAddSongToPlaylist: (String, String) -> Unit,
+    onAddSongsToPlaylist: (String, List<String>) -> Unit = { _, _ -> },
+    onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
     onRemoveSongFromPlaylist: (String, String) -> Unit,
     onImportPlaylist: () -> Unit,
     onExportPlaylist: (LocalPlaylist) -> Unit,
@@ -109,6 +116,8 @@ internal fun HoshiMusicApp(
     var activeMainScreen by rememberSaveable { mutableStateOf(MainScreen.Home) }
     val songListState = rememberLazyListState()
     var isMiniPlayerDismissed by remember { mutableStateOf(false) }
+    val aiTaggingEnabled by playbackViewModel.preferencesRef.aiTaggingEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val coroutineScope = rememberCoroutineScope()
 
     val onShowMiniPlayer = { isMiniPlayerDismissed = false }
 
@@ -121,158 +130,179 @@ internal fun HoshiMusicApp(
         libraryState.songs.find { it.stableId == playbackState.mediaId }
     }
 
-    if (playbackState.landscapeDualPaneEnabled) {
-        LockScreenOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-        val queueEntries = remember(playbackState.queueSongs) {
-            playbackState.queueSongs.mapIndexed { index, song -> index to song }
-        }
-        ForcedLandscapeScreen(
-            viewModel = playbackViewModel,
-            currentSong = currentSong,
-            isFavorite = currentSong?.stableId in libraryState.favoriteIds,
-            queueEntries = queueEntries,
-            onExitLandscape = { playbackViewModel.setLandscapeDualPaneEnabled(false) },
-            onTogglePlayback = onTogglePlayback,
-            onSkipNext = onSkipNext,
-            onSkipPrevious = onSkipPrevious,
-            onSeek = onSeek,
-            onToggleFavorite = { currentSong?.let { onToggleFavorite(it.stableId) } },
-            onToggleShuffle = onToggleShuffle,
-            onCycleRepeat = onCycleRepeat,
-            displayMode = playbackState.displayMode
-        )
-        return
-    }
-
-    SharedTransitionLayout {
-        AnimatedContent(targetState = showPlayer, label = "playerTransition") { isPlayerOpen ->
-            if (isPlayerOpen) {
-                val animatedVisibilityScope = this@AnimatedContent
-                NowPlayingScreen(
-                    viewModel = playbackViewModel,
-                    currentSong = currentSong,
-                    allSongs = libraryState.songs,
-                    isFavorite = currentSong?.stableId in libraryState.favoriteIds,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    onBack = { showPlayer = false },
-                    onToggleFavorite = { currentSong?.let { onToggleFavorite(it.stableId) } },
-                    onTogglePlayback = onTogglePlayback,
-                    onSkipNext = onSkipNext,
-                    onSkipPrevious = onSkipPrevious,
-                    onSeek = onSeek,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onMoveQueueItem = onMoveQueueItem,
-                    onRemoveQueueItem = onRemoveQueueItem,
-                    onSeekToQueueItem = onSeekToQueueItem,
-                    onSaveQueue = onSaveQueue,
-                    onSetPlaybackSpeed = onSetPlaybackSpeed,
-                    onSetOutputVolume = onSetOutputVolume,
-                    landscapeDualPaneEnabled = playbackState.landscapeDualPaneEnabled,
-                    displayMode = playbackState.displayMode
-                )
-            } else {
-                val animatedVisibilityScope = this@AnimatedContent
-                LibraryHome(
-                    hasAudioPermission = hasAudioPermission,
-                    onRequestPermission = onRequestPermission,
-                    libraryState = libraryState,
-                    playbackState = playbackState,
-                    playbackViewModel = playbackViewModel,
-                    hasBluetoothPermission = hasBluetoothPermission,
-                    onRequestBluetoothPermission = onRequestBluetoothPermission,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    activeMainScreen = activeMainScreen,
-                    onActiveMainScreenChange = { activeMainScreen = it },
-                    songListState = songListState,
-                    isMiniPlayerDismissed = isMiniPlayerDismissed,
-                    onDismissMiniPlayer = { isMiniPlayerDismissed = true },
-                    onOpenPlayer = { showPlayer = true },
-                    onRefresh = onRefresh,
-                    onQueryChange = onQueryChange,
-                    onToggleFavorite = onToggleFavorite,
-                    onToggleHiddenFolder = onToggleHiddenFolder,
-                    onCreatePlaylist = onCreatePlaylist,
-                    onDeletePlaylist = onDeletePlaylist,
-                    onAddSongToPlaylist = onAddSongToPlaylist,
-                    onRemoveSongFromPlaylist = onRemoveSongFromPlaylist,
-                    onImportPlaylist = onImportPlaylist,
-                    onExportPlaylist = onExportPlaylist,
-                    onDeleteSavedQueue = onDeleteSavedQueue,
-                    onSetLyricPriority = onSetLyricPriority,
-                    onSetGaplessEnabled = onSetGaplessEnabled,
-                    onSetNormalizationEnabled = onSetNormalizationEnabled,
-                    onSetDynamicColorEnabled = onSetDynamicColorEnabled,
-                    onSetAppTheme = onSetAppTheme,
-                    onSetRomanizationEnabled = onSetRomanizationEnabled,
-                    onSetTranslationMode = onSetTranslationMode,
-                    translationMode = translationMode,
-                    onSelectMusicFolder = onSelectMusicFolder,
-                    onSetFilterShortTracks = onSetFilterShortTracks,
-                    onPlaySongs = { songs, index -> 
-                        val selectedId = songs.getOrNull(index)?.stableId
-                        if (selectedId != null && selectedId == playbackState.mediaId) {
-                            onShowMiniPlayer()
-                            showPlayer = true // [V18]: Smart Action - Open full player on same-song tap
+    CompositionLocalProvider(LocalLowDeviceMode provides playbackState.lowDeviceFeatureEnabled) {
+        if (playbackState.landscapeDualPaneEnabled) {
+            LockScreenOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+            val queueEntries = remember(playbackState.queueSongs) {
+                playbackState.queueSongs.mapIndexed { index, song -> index to song }
+            }
+            ForcedLandscapeScreen(
+                viewModel = playbackViewModel,
+                currentSong = currentSong,
+                isFavorite = currentSong?.stableId in libraryState.favoriteIds,
+                queueEntries = queueEntries,
+                onExitLandscape = { playbackViewModel.setLandscapeDualPaneEnabled(false) },
+                onTogglePlayback = onTogglePlayback,
+                onSkipNext = onSkipNext,
+                onSkipPrevious = onSkipPrevious,
+                onSeek = onSeek,
+                onToggleFavorite = { currentSong?.let { onToggleFavorite(it.stableId) } },
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                displayMode = playbackState.displayMode
+            )
+        } else {
+            val isLowDevice = LocalLowDeviceMode.current
+            SharedTransitionLayout {
+                AnimatedContent(
+                    targetState = showPlayer,
+                    transitionSpec = {
+                        if (isLowDevice) {
+                            fadeIn(tween(AppMotion.DURATION_FADE_LOW)) togetherWith
+                                fadeOut(tween(AppMotion.DURATION_FADE_LOW))
                         } else {
-                            onShowMiniPlayer()
-                            onPlaySongs(songs, index) 
+                            (fadeIn(tween(durationMillis = 220, delayMillis = 90)) +
+                                scaleIn(initialScale = 0.92f, animationSpec = tween(durationMillis = 220, delayMillis = 90))) togetherWith
+                                fadeOut(tween(durationMillis = 90))
                         }
                     },
-                    onPlayNext = { song ->
-                        if (song.stableId == playbackState.mediaId) {
-                            onShowMiniPlayer()
-                            showPlayer = true // [V18]: Smart Action - Open full player on same-song tap
-                        } else {
-                            onShowMiniPlayer()
-                            onPlayNext(song)
-                        }
-                    },
-                    onAddToQueue = onAddToQueue,
-                    onTogglePlayback = onTogglePlayback,
-                    onSkipNext = onSkipNext,
-                    onSkipPrevious = onSkipPrevious,
-                    onSeek = onSeek,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onSetPlaybackSpeed = onSetPlaybackSpeed,
-                    onSetOutputVolume = onSetOutputVolume,
-                    onSetDspEnabled = onSetDspEnabled,
-                    onSelectDspPreset = onSelectDspPreset,
-                    onSaveCustomDspPreset = onSaveCustomDspPreset,
-                    onDeleteCustomDspPreset = onDeleteCustomDspPreset,
-                    btGuardMode = btGuardMode,
-                    onSelectBtGuardMode = onSelectBtGuardMode,
-                    ambienceEnabled = ambienceEnabled,
-                    onToggleAmbience = onToggleAmbience,
-                    preampDb = preampDb,
-                    onSetPreampDb = onSetPreampDb,
-                    spatialAudioEnabled = spatialAudioEnabled,
-                    onToggleSpatialAudio = onToggleSpatialAudio,
-                    spatialAudioPreset = spatialAudioPreset,
-                    onSelectSpatialAudioPreset = onSelectSpatialAudioPreset,
-                    peqProfiles = peqProfiles,
-                    activePeqProfileId = activePeqProfileId,
-                    onSelectPeqProfile = onSelectPeqProfile,
-                    onSavePeqProfile = onSavePeqProfile,
-                    onDeletePeqProfile = onDeletePeqProfile,
-                    routeProfiles = routeProfiles,
-                    onClearRouteProfiles = onClearRouteProfiles,
-                    onToggleLandscapeDualPane = { playbackViewModel.setLandscapeDualPaneEnabled(it) }
-                )
+                    label = "playerTransition"
+                ) { isPlayerOpen ->
+                    if (isPlayerOpen) {
+                        val animatedVisibilityScope = this@AnimatedContent
+                        NowPlayingScreen(
+                            viewModel = playbackViewModel,
+                            currentSong = currentSong,
+                            allSongs = libraryState.songs,
+                            isFavorite = currentSong?.stableId in libraryState.favoriteIds,
+                            sharedTransitionScope = this@SharedTransitionLayout,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            onBack = { showPlayer = false },
+                            onToggleFavorite = { currentSong?.let { onToggleFavorite(it.stableId) } },
+                            onTogglePlayback = onTogglePlayback,
+                            onSkipNext = onSkipNext,
+                            onSkipPrevious = onSkipPrevious,
+                            onSeek = onSeek,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onMoveQueueItem = onMoveQueueItem,
+                            onRemoveQueueItem = onRemoveQueueItem,
+                            onSeekToQueueItem = onSeekToQueueItem,
+                            onSaveQueue = onSaveQueue,
+                            onSetPlaybackSpeed = onSetPlaybackSpeed,
+                            onSetOutputVolume = onSetOutputVolume,
+                            landscapeDualPaneEnabled = playbackState.landscapeDualPaneEnabled,
+                            displayMode = playbackState.displayMode
+                        )
+                    } else {
+                        val animatedVisibilityScope = this@AnimatedContent
+                        LibraryHome(
+                            hasAudioPermission = hasAudioPermission,
+                            onRequestPermission = onRequestPermission,
+                            libraryState = libraryState,
+                            playbackState = playbackState,
+                            playbackViewModel = playbackViewModel,
+                            hasBluetoothPermission = hasBluetoothPermission,
+                            onRequestBluetoothPermission = onRequestBluetoothPermission,
+                            sharedTransitionScope = this@SharedTransitionLayout,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            activeMainScreen = activeMainScreen,
+                            onActiveMainScreenChange = { activeMainScreen = it },
+                            songListState = songListState,
+                            isMiniPlayerDismissed = isMiniPlayerDismissed,
+                            onDismissMiniPlayer = { isMiniPlayerDismissed = true },
+                            onOpenPlayer = { showPlayer = true },
+                            onRefresh = onRefresh,
+                            onQueryChange = onQueryChange,
+                            onToggleFavorite = onToggleFavorite,
+                            onToggleHiddenFolder = onToggleHiddenFolder,
+                            onCreatePlaylist = onCreatePlaylist,
+                            onDeletePlaylist = onDeletePlaylist,
+                            onAddSongToPlaylist = onAddSongToPlaylist,
+                            onAddSongsToPlaylist = onAddSongsToPlaylist,
+                            onRenamePlaylist = onRenamePlaylist,
+                            onRemoveSongFromPlaylist = onRemoveSongFromPlaylist,
+                            onImportPlaylist = onImportPlaylist,
+                            onExportPlaylist = onExportPlaylist,
+                            onDeleteSavedQueue = onDeleteSavedQueue,
+                            onSetLyricPriority = onSetLyricPriority,
+                            onSetGaplessEnabled = onSetGaplessEnabled,
+                            onSetNormalizationEnabled = onSetNormalizationEnabled,
+                            onSetDynamicColorEnabled = onSetDynamicColorEnabled,
+                            onSetAppTheme = onSetAppTheme,
+                            onSetRomanizationEnabled = onSetRomanizationEnabled,
+                            onSetTranslationMode = onSetTranslationMode,
+                            translationMode = translationMode,
+                            onSelectMusicFolder = onSelectMusicFolder,
+                            onSetFilterShortTracks = onSetFilterShortTracks,
+                            onPlaySongs = { songs, index ->
+                                val selectedId = songs.getOrNull(index)?.stableId
+                                val sameQueueContext = playbackState.queueMediaIds.size == songs.size &&
+                                    playbackState.currentQueueIndex == index &&
+                                    songs.indices.all { i -> playbackState.queueMediaIds[i] == songs[i].stableId }
+                                if (selectedId != null && selectedId == playbackState.mediaId && sameQueueContext) {
+                                    onShowMiniPlayer()
+                                    showPlayer = true // [V18]: Smart Action - Open full player on same-song tap
+                                } else {
+                                    onShowMiniPlayer()
+                                    onPlaySongs(songs, index)
+                                }
+                            },
+                            onPlayNext = { song ->
+                                onShowMiniPlayer()
+                                onPlayNext(song)
+                            },
+                            onAddToQueue = onAddToQueue,
+                            onTogglePlayback = onTogglePlayback,
+                            onSkipNext = onSkipNext,
+                            onSkipPrevious = onSkipPrevious,
+                            onSeek = onSeek,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onSetPlaybackSpeed = onSetPlaybackSpeed,
+                            onSetOutputVolume = onSetOutputVolume,
+                            onSetDspEnabled = onSetDspEnabled,
+                            onSelectDspPreset = onSelectDspPreset,
+                            onSaveCustomDspPreset = onSaveCustomDspPreset,
+                            onDeleteCustomDspPreset = onDeleteCustomDspPreset,
+                            btGuardMode = btGuardMode,
+                            onSelectBtGuardMode = onSelectBtGuardMode,
+                            ambienceEnabled = ambienceEnabled,
+                            onToggleAmbience = onToggleAmbience,
+                            preampDb = preampDb,
+                            onSetPreampDb = onSetPreampDb,
+                            spatialAudioEnabled = spatialAudioEnabled,
+                            onToggleSpatialAudio = onToggleSpatialAudio,
+                            spatialAudioPreset = spatialAudioPreset,
+                            onSelectSpatialAudioPreset = onSelectSpatialAudioPreset,
+                            peqProfiles = peqProfiles,
+                            activePeqProfileId = activePeqProfileId,
+                            onSelectPeqProfile = onSelectPeqProfile,
+                            onSavePeqProfile = onSavePeqProfile,
+                            onDeletePeqProfile = onDeletePeqProfile,
+                            routeProfiles = routeProfiles,
+                            onClearRouteProfiles = onClearRouteProfiles,
+                            aiTaggingEnabled = aiTaggingEnabled,
+                            onToggleAiTagging = { enabled ->
+                                coroutineScope.launch {
+                                    playbackViewModel.preferencesRef.setAiTaggingEnabled(enabled)
+                                }
+                            },
+                            onToggleLandscapeDualPane = { playbackViewModel.setLandscapeDualPaneEnabled(it) }
+                        )
+                    }
+                }
             }
         }
-    }
 
-    if (libraryState.notice != null) {
-        AlertDialog(
-            onDismissRequest = onNoticeShown,
-            title = { Text("Informasi") },
-            text = { Text(libraryState.notice) },
-            confirmButton = { TextButton(onClick = onNoticeShown) { Text("OK") } }
-        )
+        if (libraryState.notice != null) {
+            AlertDialog(
+                onDismissRequest = onNoticeShown,
+                title = { Text("Informasi") },
+                text = { Text(libraryState.notice) },
+                confirmButton = { TextButton(onClick = onNoticeShown) { Text("OK") } }
+            )
+        }
     }
 }
 
@@ -306,6 +336,8 @@ private fun LibraryHome(
     onCreatePlaylist: (String, List<String>) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onAddSongToPlaylist: (String, String) -> Unit,
+    onAddSongsToPlaylist: (String, List<String>) -> Unit = { _, _ -> },
+    onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
     onRemoveSongFromPlaylist: (String, String) -> Unit,
     onImportPlaylist: () -> Unit,
     onExportPlaylist: (LocalPlaylist) -> Unit,
@@ -352,86 +384,119 @@ private fun LibraryHome(
     onDeletePeqProfile: (String) -> Unit,
     routeProfiles: Map<String, String>,
     onClearRouteProfiles: () -> Unit,
+    aiTaggingEnabled: Boolean,
+    onToggleAiTagging: (Boolean) -> Unit,
     onToggleLandscapeDualPane: (Boolean) -> Unit,
 ) {
     var showSearch by rememberSaveable { mutableStateOf(false) }
+    var previousTabBeforeSettings by rememberSaveable { mutableStateOf(MainScreen.Home) }
     var actionSong by remember { mutableStateOf<Song?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var seededPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var detailPlaylistId by remember { mutableStateOf<String?>(null) }
 
+    val closeSearch = {
+        showSearch = false
+        if (libraryState.query.isNotEmpty()) {
+            onQueryChange("")
+        }
+    }
+
     // [V31]: Improved Back Navigation logic to prevent accidental app exit.
     // 1. If search is open, close it.
     BackHandler(enabled = showSearch) {
-        showSearch = false
+        closeSearch()
     }
 
     // 2. If not on Home tab, go back to previous logical screen.
     BackHandler(enabled = !showSearch && activeMainScreen != MainScreen.Home) {
         when (activeMainScreen) {
             MainScreen.TranslationWorkbench -> onActiveMainScreenChange(MainScreen.Settings)
+            MainScreen.Settings -> onActiveMainScreenChange(previousTabBeforeSettings)
             else -> onActiveMainScreenChange(MainScreen.Home)
         }
     }
 
     val hideBars = activeMainScreen == MainScreen.TranslationWorkbench
+    val isMiniPlayerVisible = playbackState.mediaId != null && !isMiniPlayerDismissed
+    val isLowDevice = LocalLowDeviceMode.current
 
-    Scaffold(
-        topBar = {
-            if (!showSearch && !hideBars) {
-                HoshiTopAppBar(
-                    activeScreen = activeMainScreen,
-                    onSearchClick = { showSearch = true },
-                    onSettingsClick = { onActiveMainScreenChange(MainScreen.Settings) },
-                    onBackClick = { onActiveMainScreenChange(MainScreen.Home) }
-                )
-            }
-        },
-        bottomBar = {
-            if (!playbackState.landscapeDualPaneEnabled && !hideBars) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.height(65.dp)
-                ) {
-                    BottomNavigationScreens.forEach { screen ->
-                        val selected = activeMainScreen == screen
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { onActiveMainScreenChange(screen) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) screen.iconFilled else screen.iconOutlined,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            },
-                            label = { Text(screen.label) }
-                        )
-                    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp && !playbackState.landscapeDualPaneEnabled && !hideBars
+        Scaffold(
+            topBar = {
+                if (!hideBars) {
+                    HoshiTopAppBar(
+                        activeScreen = activeMainScreen,
+                        onSearchClick = { showSearch = true },
+                        onSettingsClick = {
+                            if (activeMainScreen == MainScreen.Home || activeMainScreen == MainScreen.Library) {
+                                previousTabBeforeSettings = activeMainScreen
+                            }
+                            onActiveMainScreenChange(MainScreen.Settings)
+                        },
+                        onBackClick = {
+                            when (activeMainScreen) {
+                                MainScreen.TranslationWorkbench -> onActiveMainScreenChange(MainScreen.Settings)
+                                MainScreen.Settings -> onActiveMainScreenChange(previousTabBeforeSettings)
+                                else -> onActiveMainScreenChange(MainScreen.Home)
+                            }
+                        }
+                    )
+                }
+            },
+            bottomBar = {
+                if (!playbackState.landscapeDualPaneEnabled && !hideBars && !useNavRail) {
+                    HoshiNavigationBar(
+                        screens = BottomNavigationScreens,
+                        activeScreen = activeMainScreen,
+                        onSelectScreen = onActiveMainScreenChange
+                    )
                 }
             }
-        }
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        ) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                if (useNavRail) {
+                    HoshiNavigationRail(
+                        screens = BottomNavigationScreens,
+                        activeScreen = activeMainScreen,
+                        onSelectScreen = onActiveMainScreenChange
+                    )
+                }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
             androidx.compose.animation.AnimatedContent(
                 targetState = activeMainScreen,
                 transitionSpec = {
                     val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                    (slideInHorizontally(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.DURATION_SCREEN,
-                            easing = AppMotion.EASING
-                        )
-                    ) { direction * it / 8 } + fadeIn(
-                        animationSpec = tween(AppMotion.DURATION_FADE)
-                    )) togetherWith (slideOutHorizontally(
-                        animationSpec = tween(
-                            durationMillis = AppMotion.DURATION_SCREEN,
-                            easing = AppMotion.EASING
-                        )
-                    ) { -direction * it / 8 } + fadeOut(
-                        animationSpec = tween(AppMotion.DURATION_FADE)
-                    ))
+                    if (isLowDevice) {
+                        slideInHorizontally(
+                            animationSpec = tween(
+                                durationMillis = AppMotion.DURATION_SCREEN_LOW,
+                                easing = AppMotion.EASING
+                            )
+                        ) { direction * it / 8 } togetherWith slideOutHorizontally(
+                            animationSpec = tween(
+                                durationMillis = AppMotion.DURATION_SCREEN_LOW,
+                                easing = AppMotion.EASING
+                            )
+                        ) { -direction * it / 8 }
+                    } else {
+                        (slideInHorizontally(
+                            animationSpec = tween(
+                                durationMillis = AppMotion.DURATION_SCREEN,
+                                easing = AppMotion.EASING
+                            )
+                        ) { direction * it / 8 } + fadeIn(
+                            animationSpec = tween(AppMotion.DURATION_FADE)
+                        )) togetherWith (slideOutHorizontally(
+                            animationSpec = tween(
+                                durationMillis = AppMotion.DURATION_SCREEN,
+                                easing = AppMotion.EASING
+                            )
+                        ) { -direction * it / 8 } + fadeOut(
+                            animationSpec = tween(AppMotion.DURATION_FADE)
+                        ))
+                    }
                 },
                 label = "mainScreenTransition"
             ) { screen ->
@@ -442,8 +507,10 @@ private fun LibraryHome(
                             libraryState = libraryState,
                             onSearchClick = { showSearch = true },
                             onPlaySongs = onPlaySongs,
-                            onOpenPlaylist = { detailPlaylistId = it },
-                            onToggleFavorite = onToggleFavorite
+                            onOpenPlaylist = { detailPlaylistId = it; onActiveMainScreenChange(MainScreen.Library) },
+                            onToggleFavorite = onToggleFavorite,
+                            onOpenLibrary = { onActiveMainScreenChange(MainScreen.Library) },
+                            bottomContentPadding = if (isMiniPlayerVisible) 120.dp else 32.dp
                         )
                     }
                     MainScreen.Library -> {
@@ -468,7 +535,9 @@ private fun LibraryHome(
                             onDeletePlaylist = onDeletePlaylist,
                             onDeleteSavedQueue = onDeleteSavedQueue,
                             onRemoveSongFromPlaylist = onRemoveSongFromPlaylist,
-                            playbackMediaId = playbackState.mediaId
+                            playbackMediaId = playbackState.mediaId,
+                            externalPlaylistId = detailPlaylistId,
+                            onConsumeExternalPlaylist = { detailPlaylistId = null }
                         )
                     }
                     MainScreen.Settings -> {
@@ -495,6 +564,8 @@ private fun LibraryHome(
                             onToggleFilterShortTracks = onSetFilterShortTracks,
                             landscapeDualPaneEnabled = playbackState.landscapeDualPaneEnabled,
                             onToggleLandscapeDualPane = onToggleLandscapeDualPane,
+                            lowDeviceFeatureEnabled = playbackState.lowDeviceFeatureEnabled,
+                            onToggleLowDeviceFeature = playbackViewModel::setLowDeviceFeatureEnabled,
                             dspEnabled = playbackState.dspEnabled,
                             onSetDspEnabled = onSetDspEnabled,
                             dspPresetId = playbackState.dspPresetId,
@@ -523,6 +594,8 @@ private fun LibraryHome(
                             onToggleBoutiqueBypass = { playbackViewModel.setBoutiqueBypassEnabled(it) },
                             lowLatencyAudioEnabled = playbackState.lowLatencyAudioEnabled,
                             onToggleLowLatencyAudio = { playbackViewModel.setLowLatencyAudioEnabled(it) },
+                            aiTaggingEnabled = aiTaggingEnabled,
+                            onToggleAiTagging = onToggleAiTagging,
                             routeProfiles = routeProfiles,
                             onClearRouteProfiles = onClearRouteProfiles,
                             onActiveMainScreenChange = onActiveMainScreenChange
@@ -539,10 +612,26 @@ private fun LibraryHome(
             }
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = playbackState.mediaId != null && !isMiniPlayerDismissed,
-                enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter)
+                visible = isMiniPlayerVisible,
+                enter = if (isLowDevice) {
+                    slideInVertically(
+                        animationSpec = tween(durationMillis = AppMotion.DURATION_FADE_LOW, easing = AppMotion.EASING),
+                        initialOffsetY = { it }
+                    )
+                } else {
+                    slideInVertically(initialOffsetY = { it / 2 }) + fadeIn()
+                },
+                exit = if (isLowDevice) {
+                    slideOutVertically(
+                        animationSpec = tween(durationMillis = AppMotion.DURATION_FADE_LOW, easing = AppMotion.EASING),
+                        targetOffsetY = { it }
+                    )
+                } else {
+                    slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 600.dp)
             ) {
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     FastBlurMiniPlayer(
@@ -557,20 +646,29 @@ private fun LibraryHome(
                         onDismiss = onDismissMiniPlayer
                     )
                 }
+                }
             }
         }
 
         androidx.compose.animation.AnimatedVisibility(
             visible = showSearch,
-            enter = fadeIn(tween(AppMotion.DURATION_FADE)) + slideInVertically(tween(AppMotion.DURATION_SCREEN, easing = AppMotion.EASING)) { -it / 20 },
-            exit = fadeOut(tween(AppMotion.DURATION_FADE)) + slideOutVertically(tween(AppMotion.DURATION_SCREEN, easing = AppMotion.EASING)) { -it / 20 }
+            enter = if (isLowDevice) {
+                slideInVertically(tween(AppMotion.DURATION_SCREEN_LOW, easing = AppMotion.EASING)) { -it / 12 }
+            } else {
+                fadeIn(tween(AppMotion.DURATION_FADE)) + slideInVertically(tween(AppMotion.DURATION_SCREEN, easing = AppMotion.EASING)) { -it / 20 }
+            },
+            exit = if (isLowDevice) {
+                slideOutVertically(tween(AppMotion.DURATION_SCREEN_LOW, easing = AppMotion.EASING)) { -it / 12 }
+            } else {
+                fadeOut(tween(AppMotion.DURATION_FADE)) + slideOutVertically(tween(AppMotion.DURATION_SCREEN, easing = AppMotion.EASING)) { -it / 20 }
+            }
         ) {
             SearchContent(
                 query = libraryState.query,
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = this@AnimatedVisibility,
                 onQueryChange = onQueryChange,
-                onClose = { showSearch = false },
+                onClose = closeSearch,
                 filteredSongs = libraryState.filteredSongs,
                 favoriteIds = libraryState.favoriteIds,
                 currentMediaId = playbackState.mediaId,
@@ -580,6 +678,7 @@ private fun LibraryHome(
                 onOpenActions = { actionSong = it }
             )
         }
+    }
     }
 
     actionSong?.let { song ->
@@ -612,65 +711,80 @@ private fun HoshiTopAppBar(
     onSettingsClick: () -> Unit,
     onBackClick: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .height(100.dp)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.CenterStart
+    val isLowDevice = LocalLowDeviceMode.current
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        androidx.compose.animation.AnimatedContent(
-            targetState = activeScreen,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(AppMotion.DURATION_FADE)) togetherWith
-                        fadeOut(animationSpec = tween(AppMotion.DURATION_FADE))
-            },
-            label = "topAppBarContentTransition"
-        ) { screen ->
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                when (screen) {
-                    MainScreen.Home -> {
-                        Spacer(Modifier.weight(1f))
-                        TopCircleButton(Icons.Rounded.Search, "Cari", onSearchClick)
-                        Spacer(Modifier.width(8.dp))
-                        TopCircleButton(Icons.Rounded.Settings, "Pengaturan", onSettingsClick)
-                    }
-                    MainScreen.Library -> {
-                        Text(
-                            text = "Koleksi",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = 8.dp).weight(1f)
-                        )
-                        TopCircleButton(Icons.Rounded.Search, "Cari", onSearchClick)
-                        Spacer(Modifier.width(8.dp))
-                        TopCircleButton(Icons.Rounded.Settings, "Pengaturan", onSettingsClick)
-                    }
-                    MainScreen.Settings,
-                    MainScreen.TranslationWorkbench -> {
-                        IconButton(onClick = onBackClick) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars.union(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    )
+                )
+                .heightIn(min = 68.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            androidx.compose.animation.AnimatedContent(
+                targetState = activeScreen,
+                transitionSpec = {
+                    val duration = if (isLowDevice) AppMotion.DURATION_FADE_LOW else AppMotion.DURATION_FADE
+                    fadeIn(animationSpec = tween(duration)) togetherWith
+                        fadeOut(animationSpec = tween(duration))
+                },
+                label = "topAppBarContentTransition"
+            ) { screen ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when (screen) {
+                        MainScreen.Home -> {
+                            Spacer(Modifier.weight(1f))
+                            TopSearchPillButton(onClick = onSearchClick)
+                            Spacer(Modifier.width(8.dp))
+                            TopCircleButton(Icons.Rounded.Settings, "Pengaturan", onSettingsClick)
+                        }
+                        MainScreen.Library -> {
+                            Text(
+                                text = "Koleksi",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 4.dp).weight(1f)
+                            )
+                            TopSearchPillButton(onClick = onSearchClick)
+                            Spacer(Modifier.width(8.dp))
+                            TopCircleButton(Icons.Rounded.Settings, "Pengaturan", onSettingsClick)
+                        }
+                        MainScreen.Settings,
+                        MainScreen.TranslationWorkbench -> {
+                            TopCircleButton(
+                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Kembali",
-                                tint = MaterialTheme.colorScheme.onSurface
+                                onClick = onBackClick
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when (screen) {
+                                    MainScreen.Settings -> "Pengaturan"
+                                    MainScreen.TranslationWorkbench -> "Workbench Editor"
+                                    else -> ""
+                                },
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Text(
-                            text = when (screen) {
-                                MainScreen.Settings -> "Pengaturan"
-                                MainScreen.TranslationWorkbench -> "Workbench Editor"
-                                else -> ""
-                            },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
                     }
                 }
             }

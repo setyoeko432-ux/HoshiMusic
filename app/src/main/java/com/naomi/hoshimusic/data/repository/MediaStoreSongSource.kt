@@ -12,7 +12,7 @@ import java.io.File
 
 internal class MediaStoreSongSource(private val context: Context) {
 
-    fun queryMediaStore(folderUri: String? = null): List<Song> {
+    fun queryMediaStore(folderUri: String? = null, filterShortTracks: Boolean = true): List<Song> {
         val folderInfo = folderUri?.let { UriUtils.getFolderInfo(context, Uri.parse(it)) }
 
         val collections = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -30,18 +30,29 @@ internal class MediaStoreSongSource(private val context: Context) {
         } else {
             listOf("external" to MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
         }
-        return collections.flatMap { (volume, collection) -> queryCollection(collection, volume, folderUri) }
+        return collections.flatMap { (volume, collection) ->
+            queryCollection(collection, volume, folderInfo, filterShortTracks)
+        }
     }
 
-    private fun queryCollection(collection: Uri, volumeName: String, folderUri: String? = null): List<Song> =
-        runCatching { queryCollectionInternal(collection, volumeName, includeExtended = true, folderUri = folderUri) }
-            .getOrElse { queryCollectionInternal(collection, volumeName, includeExtended = false, folderUri = folderUri) }
+    private fun queryCollection(
+        collection: Uri,
+        volumeName: String,
+        folderInfo: UriUtils.FolderInfo? = null,
+        filterShortTracks: Boolean = true
+    ): List<Song> =
+        runCatching {
+            queryCollectionInternal(collection, volumeName, includeExtended = true, folderInfo = folderInfo, filterShortTracks = filterShortTracks)
+        }.getOrElse {
+            queryCollectionInternal(collection, volumeName, includeExtended = false, folderInfo = folderInfo, filterShortTracks = filterShortTracks)
+        }
 
     private fun queryCollectionInternal(
         collection: Uri,
         volumeName: String,
         includeExtended: Boolean,
-        folderUri: String? = null
+        folderInfo: UriUtils.FolderInfo? = null,
+        filterShortTracks: Boolean = true
     ): List<Song> {
         val projection = buildList {
             add(MediaStore.Audio.Media._ID); add(MediaStore.Audio.Media.TITLE)
@@ -63,8 +74,11 @@ internal class MediaStoreSongSource(private val context: Context) {
         }.distinct().toTypedArray()
 
         val selection = buildString {
-            append("${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?")
-            if (folderUri != null) {
+            append("${MediaStore.Audio.Media.IS_MUSIC} != 0")
+            if (filterShortTracks) {
+                append(" AND ${MediaStore.Audio.Media.DURATION} >= ?")
+            }
+            if (folderInfo != null) {
                 append(" AND ")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     append("${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?")
@@ -75,15 +89,16 @@ internal class MediaStoreSongSource(private val context: Context) {
         }
         
         val selectionArgs = buildList {
-            add(MINIMUM_DURATION_MS.toString())
-            if (folderUri != null) {
-                val info = UriUtils.getFolderInfo(context, Uri.parse(folderUri))
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info != null) {
-                    val relPath = if (info.relativePath.isEmpty()) "" else info.relativePath.removeSuffix("/") + "/"
+            if (filterShortTracks) {
+                add(MINIMUM_DURATION_MS.toString())
+            }
+            if (folderInfo != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val relPath = if (folderInfo.relativePath.isEmpty()) "" else folderInfo.relativePath.removeSuffix("/") + "/"
                     add("$relPath%")
                 } else {
-                    val path = info?.physicalPath ?: UriUtils.getPhysicalPath(context, Uri.parse(folderUri))
-                    add("$path%")
+                    val pathPrefix = folderInfo.physicalPath.removeSuffix("/") + "/"
+                    add("$pathPrefix%")
                 }
             }
         }.toTypedArray()
@@ -92,7 +107,7 @@ internal class MediaStoreSongSource(private val context: Context) {
 
         context.contentResolver.query(
             collection, projection, selection,
-            selectionArgs, null
+            selectionArgs.takeIf { it.isNotEmpty() }, null
         )?.use { cursor ->
             val columns = CursorColumns(cursor)
             while (cursor.moveToNext()) {
@@ -118,10 +133,6 @@ internal class MediaStoreSongSource(private val context: Context) {
                     ContentUris.withAppendedId(ALBUM_ART_BASE_URI, albumId) else null
 
                 val mimeType = cursor.string(columns.mimeType).ifBlank { "audio/*" }
-                val isLosslessMime = mimeType.contains("flac", true) || 
-                                   mimeType.contains("wav", true) || 
-                                   mimeType.contains("alac", true) ||
-                                   mimeType.contains("aiff", true)
 
                 songs += Song(
                     id = id,
@@ -141,7 +152,7 @@ internal class MediaStoreSongSource(private val context: Context) {
                     mimeType = mimeType,
                     bitrate = cursor.optionalPositiveInt(columns.bitrate),
                     sampleRate = cursor.optionalPositiveInt(columns.sampleRate),
-                    bitDepth = if (isLosslessMime) 24 else null,
+                    bitDepth = null,
                     fileSize = cursor.long(columns.size),
                     year = cursor.optionalPositiveInt(columns.year),
                     composer = cursor.string(columns.composer)

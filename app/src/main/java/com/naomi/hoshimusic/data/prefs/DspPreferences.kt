@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import com.naomi.hoshimusic.data.PeqProfile
 import com.naomi.hoshimusic.playback.dsp.CustomDspPreset
+import com.naomi.hoshimusic.playback.dsp.DspPresets
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -29,6 +30,10 @@ internal class DspPreferences(private val dataStore: DataStore<Preferences>) {
 
     suspend fun deletePeqProfile(id: String) = dataStore.edit { p ->
         p[PreferenceKeys.PeqProfiles] = JsonSerializers.encodePeqProfiles(JsonSerializers.decodePeqProfiles(p[PreferenceKeys.PeqProfiles]).filterNot { it.id == id })
+        if (p[PreferenceKeys.ActivePeqProfileId] == id) {
+            p[PreferenceKeys.ActivePeqProfileId] = ""
+            p[PreferenceKeys.PeqEnabled] = false
+        }
     }
 
     suspend fun setRouteProfileBinding(key: String, presetId: String) = dataStore.edit { p ->
@@ -45,5 +50,12 @@ internal class DspPreferences(private val dataStore: DataStore<Preferences>) {
 
     suspend fun deleteCustomDspPreset(id: String) = dataStore.edit { p ->
         p[PreferenceKeys.CustomDspPresets] = JsonSerializers.encodeCustomDspPresets(JsonSerializers.decodeCustomDspPresets(p[PreferenceKeys.CustomDspPresets]).filterNot { it.id == id })
+        if (p[PreferenceKeys.DspPresetId] == id) {
+            p[PreferenceKeys.DspPresetId] = DspPresets.REFERENCE_ID
+        }
+        val routes = JsonSerializers.decodeRouteProfiles(p[PreferenceKeys.RouteProfiles])
+        if (routes.any { it.value == id }) {
+            p[PreferenceKeys.RouteProfiles] = JsonSerializers.encodeRouteProfiles(routes.filterValues { it != id })
+        }
     }
 }

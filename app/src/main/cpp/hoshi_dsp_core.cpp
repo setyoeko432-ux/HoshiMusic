@@ -1,7 +1,7 @@
 #include "hoshi_dsp_core.h"
 #include "hoshi_dsp_tuning.h"
 #include <android/log.h>
-#if defined(__arm__) || defined(__aarch64__)
+#if defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
 #include <new>
@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <iterator>
 #include <cstdlib>
 
 #ifndef M_PI
@@ -35,7 +36,7 @@ static inline void enableFlushToZero() {
 static inline void enableFlushToZero() {}
 #endif
 
-#if defined(__arm__) || defined(__aarch64__)
+#if defined(__ARM_NEON)
 // [V5][NEON-OPT]: Vectorized batch processing for essBand[3] (sibilance tracking BP bank).
 // Evaluates 3 independent band-pass filters simultaneously using 128-bit SIMD (float32x4_t).
 // Safe and numerically identical: essBand[0..2] read the same 'm' input and write to essEnv[0..2].
@@ -104,6 +105,8 @@ void processEssBandBatchNEON(float m, TptSvf essBand[3], float essEnv[3]) {
 
 // Padé-style rational tanh approximation (murah, cukup akurat utk audio)
 static inline float tanhApprox(float x) {
+    if (x >= 3.0f) return 1.0f;
+    if (x <= -3.0f) return -1.0f;
     const float x2 = x * x;
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
@@ -183,15 +186,11 @@ DspEngine::DspEngine() {
     curAdspWet = 0.0f;
     for (int i = 0; i < PARAM_COUNT; ++i) prm[i].store(1.0f, std::memory_order_relaxed);
     for (int i = 0; i < PEQ_SLOTS; ++i) {
-        peqType[i].store(0, std::memory_order_relaxed);
-        peqFc[i].store(1000.0f, std::memory_order_relaxed);
-        peqGain[i].store(0.0f, std::memory_order_relaxed);
-        peqQ[i].store(0.707f, std::memory_order_relaxed);
+        curPeqType[i] = 0;
         curPeqFc[i] = 1000.0f;
         curPeqGain[i] = 0.0f;
         curPeqQ[i] = 0.707f;
     }
-    peqCount.store(0, std::memory_order_relaxed);
     preampGain.store(1.0f, std::memory_order_relaxed);
     xfeedPreset.store(0, std::memory_order_relaxed);
     systemVolume.store(1.0f, std::memory_order_relaxed); // Fix: Atomic init
@@ -232,18 +231,12 @@ void DspEngine::setBtClarity(bool on) {
 }
 
 void DspEngine::setAmbience(bool on) {
-    if (ambience.load(std::memory_order_relaxed) != on) {
-        ambience.store(on, std::memory_order_relaxed);
-        ambienceDirty.store(true, std::memory_order_release);
-    }
+    ambience.store(on, std::memory_order_relaxed);
 }
 
 void DspEngine::setPreampGain(float g) {
-    float clamped = fminf(fmaxf(g, 0.25f), 4.0f);
-    if (preampGain.load(std::memory_order_relaxed) != clamped) {
-        preampGain.store(clamped, std::memory_order_relaxed);
-        preampDirty.store(true, std::memory_order_release);
-    }
+    float clamped = std::isfinite(g) ? fminf(fmaxf(g, 0.25f), 4.0f) : 1.0f;
+    preampGain.store(clamped, std::memory_order_relaxed);
 }
 
 void DspEngine::setSpatialAudioMode(int mode) {
@@ -256,26 +249,6 @@ void DspEngine::setSpatialAudioMode(int mode) {
 
 void DspEngine::setCrossfeedPreset(int preset) {
     setSpatialAudioMode(preset);
-}
-
-void DspEngine::setPeqBand(int slot, int type, float fc, float gain, float q) {
-    if (slot < 0 || slot >= PEQ_SLOTS) return;
-    peqType[slot].store(type < 0 ? 0 : (type > 2 ? 2 : type), std::memory_order_relaxed);
-    peqFc[slot].store(
-        fminf(fmaxf(fc, PEQ_MIN_FREQUENCY_HZ), PEQ_MAX_FREQUENCY_HZ),
-        std::memory_order_relaxed
-    );
-    peqGain[slot].store(fminf(fmaxf(gain, -15.0f), 15.0f), std::memory_order_relaxed);
-    peqQ[slot].store(fminf(fmaxf(q, 0.1f), 10.0f), std::memory_order_relaxed);
-    peqDirty.store(true, std::memory_order_release);
-}
-
-void DspEngine::setPeqCount(int n) {
-    int safe = n < 0 ? 0 : (n > PEQ_SLOTS ? PEQ_SLOTS : n);
-    if (peqCount.load(std::memory_order_relaxed) != safe) {
-        peqCount.store(safe, std::memory_order_relaxed);
-        peqDirty.store(true, std::memory_order_release);
-    }
 }
 
 void DspEngine::applyPeqSnapshot(
@@ -312,15 +285,15 @@ void DspEngine::applyPeqSnapshot(
     PeqSnapshot& snap = peqSnapshots[backIdx];
 
     snap.enabled = enabled;
-    snap.preampDb = preampDb;
+    snap.preampDb = std::isfinite(preampDb) ? fminf(fmaxf(preampDb, -24.0f), 24.0f) : 0.0f;
     snap.count = (count < 0) ? 0 : (count > PEQ_SLOTS ? PEQ_SLOTS : count);
     snap.revision = revision;
 
     for (int i = 0; i < PEQ_SLOTS; ++i) {
         snap.types[i] = types[i] < 0 ? 0 : (types[i] > 2 ? 2 : types[i]);
-        snap.fc[i] = fminf(fmaxf(fc[i], PEQ_MIN_FREQUENCY_HZ), PEQ_MAX_FREQUENCY_HZ);
-        snap.gain[i] = fminf(fmaxf(gain[i], -15.0f), 15.0f);
-        snap.q[i] = fminf(fmaxf(q[i], 0.1f), 10.0f);
+        snap.fc[i] = std::isfinite(fc[i]) ? fminf(fmaxf(fc[i], PEQ_MIN_FREQUENCY_HZ), PEQ_MAX_FREQUENCY_HZ) : 1000.0f;
+        snap.gain[i] = std::isfinite(gain[i]) ? fminf(fmaxf(gain[i], -15.0f), 15.0f) : 0.0f;
+        snap.q[i] = std::isfinite(q[i]) ? fminf(fmaxf(q[i], 0.1f), 10.0f) : 0.707f;
     }
 
     // Publish: switch indices
@@ -362,8 +335,8 @@ void DspEngine::setupStaticCoefficients() {
     staticDirty.store(false, std::memory_order_release);
 
     // TUNING: Subsonic HPF 45Hz
-    subSonicL.setHighPass(fs, 45.0f, 0.707f);
-    subSonicR.setHighPass(fs, 45.0f, 0.707f);
+    subSonicL.setHighPass(fs, tuning::kSubsonicHpHz, 0.707f);
+    subSonicR.setHighPass(fs, tuning::kSubsonicHpHz, 0.707f);
 
     // Shelf preset TIDAK dihitung di sini. Ia hanya bergantung pada
     // (sampleRate, pBass, pAir) dan diurus oleh updatePresetShelves().
@@ -383,18 +356,18 @@ void DspEngine::setupStaticCoefficients() {
     analyzeHighL.setHighPass(fs, 4500.0f, 0.707f);
     analyzeHighR.setHighPass(fs, 4500.0f, 0.707f);
 
-    mSubCut.setHighPass(fs, 48.0f, 0.707f);
-    mBoxinessCut.setPeaking(fs, 450.0f, -1.0f, 1.2f); // TUNING: Boxiness reduction
+    mSubCut.setHighPass(fs, tuning::kSubCutHpHz, 0.707f);
+    mBoxinessCut.setPeaking(fs, tuning::kBoxinessFcHz, -1.0f, 1.2f); // TUNING: Boxiness reduction
 
     // FIX: Virtual Bass Chain
-    bassExtractLpf.setLowPass(fs, 60.0f, 0.707f);
-    bassHarmonicHpf_gen.setHighPass(fs, 80.0f, 0.707f);
-    bassHarmonicLpf_gen.setLowPass(fs, 250.0f, 0.707f);
-    bassHarmonicHpf_final.setHighPass(fs, 60.0f, 0.707f);
+    bassExtractLpf.setLowPass(fs, tuning::kBassExtractLpfHz, 0.707f);
+    bassHarmonicHpf_gen.setHighPass(fs, tuning::kBassHarmonicHpfGenHz, 0.707f);
+    bassHarmonicLpf_gen.setLowPass(fs, tuning::kBassHarmonicLpfGenHz, 0.707f);
+    bassHarmonicHpf_final.setHighPass(fs, tuning::kBassHarmonicHpfFinalHz, 0.707f);
 
     // FIX: De-Esser Detector Band-Limit (5.5k - 9.5k)
-    deEsserHpf.setHighPass(fs, 5500.0f, 0.5f);
-    deEsserLpf.setLowPass(fs, 9500.0f, 0.5f);
+    deEsserHpf.setHighPass(fs, tuning::kDeEsserHpfHz, 0.5f);
+    deEsserLpf.setLowPass(fs, tuning::kDeEsserLpfHz, 0.5f);
 
     // C3: bank band-pass pelacak sibilance (3 zona 'ess') utk notch adaptif
     essBand[0].setBandPass(fs, 5800.0f, 4.0f);
@@ -410,24 +383,21 @@ void DspEngine::setupStaticCoefficients() {
     decorrLpf.setLowPass(fs, 3200.0f, 0.5f);
 
     // Sub-band bass protector: split LPF 140 Hz (proteksi driver kecil)
-    protSplitLpfL.setLowPass(fs, 140.0f, 0.707f);
-    protSplitLpfR.setLowPass(fs, 140.0f, 0.707f);
-
-    crossfeedLpfL.setLowPass(fs, 700.0f, 0.5f);
-    crossfeedLpfR.setLowPass(fs, 700.0f, 0.5f);
+    protSplitLpfL.setLowPass(fs, tuning::kProtSplitLpfHz, 0.707f);
+    protSplitLpfR.setLowPass(fs, tuning::kProtSplitLpfHz, 0.707f);
 
     // K-Weighting detector: shelf +4 dB >1.5 kHz + HPF infrasonik (BS.1770-inspired)
     kShelfL.setHighShelf(fs, 1500.0f, 4.0f, 0.707f); kShelfR.setHighShelf(fs, 1500.0f, 4.0f, 0.707f);
     kHpfL.setHighPass(fs, 55.0f, 0.5f); kHpfR.setHighPass(fs, 55.0f, 0.5f);
     // Auto-unmasking: band-pass vokal utk deteksi Mid
-    unmaskDetBp.setBandPass(fs, 2500.0f, 1.2f);
+    unmaskDetBp.setBandPass(fs, tuning::kUnmaskFcHz, 1.2f);
 
     // SATURATION band-split: LPF 160 Hz untuk low-band tape glue
-    satLowLpfL.setLowPass(fs, 160.0f, 0.707f);
-    satLowLpfR.setLowPass(fs, 160.0f, 0.707f);
+    satLowLpfL.setLowPass(fs, tuning::kSatLowLpfHz, 0.707f);
+    satLowLpfR.setLowPass(fs, tuning::kSatLowLpfHz, 0.707f);
     // AMBIENCE: HPF 250 Hz agar balikan early-reflection tetap airy
-    erHpfL.setHighPass(fs, 250.0f, 0.707f);
-    erHpfR.setHighPass(fs, 250.0f, 0.707f);
+    erHpfL.setHighPass(fs, tuning::kErHpfHz, 0.707f);
+    erHpfR.setHighPass(fs, tuning::kErHpfHz, 0.707f);
 
     sLowCut.setHighPass(fs, 160.0f, 0.707f);
     sDecorrelator1.setAllPass(fs, 1600.0f, 0.5f);
@@ -447,32 +417,32 @@ void DspEngine::updateAdaptiveCoefficients(float dt) {
 
     const bool clarityOn = btClarity.load(std::memory_order_relaxed);
 
-    mMudCut.setPeaking(fs, 280.0f, curMudCutDb, 1.0f);
-    mLowMidGapCut.setPeaking(fs, 380.0f, curLowMidGapCutDb, 1.2f);
+    mMudCut.setPeaking(fs, tuning::kMudCutFcHz, curMudCutDb, 1.0f);
+    mLowMidGapCut.setPeaking(fs, tuning::kLowMidGapFcHz, curLowMidGapCutDb, 1.2f);
     mWarmBody.setPeaking(fs, 250.0f, curWarmBoostDb, 0.8f);
 
     if (btClarityDirty.load(std::memory_order_acquire)) {
-        mBoxinessCut.setPeaking(fs, 450.0f, clarityOn ? -2.8f : -1.0f, 1.2f);
+        mBoxinessCut.setPeaking(fs, tuning::kBoxinessFcHz, clarityOn ? -2.8f : -1.0f, 1.2f);
         btClarityDirty.store(false, std::memory_order_release);
     }
 
     const bool vbActive = curVirtualBassAmount > 0.005f;
-    mSubCut.setHighPass(fs, vbActive ? 62.0f : 48.0f, 0.707f);
+    mSubCut.setHighPass(fs, vbActive ? tuning::kSubCutHpVbActiveHz : tuning::kSubCutHpHz, 0.707f);
 
-    mVocalFormant.setPeaking(fs, 1800.0f, curFormantBoostDb, 1.6f);
-    mVocalPresence.setPeaking(fs, 3000.0f, curVocalBoostDb, 1.1f);
-    mConsonantPluck.setPeaking(fs, 5000.0f, curConsonantBoostDb, 1.3f);
-    mUltraAirShelf.setHighShelf(fs, 15200.0f, curAirBoostDb, 0.707f);
+    mVocalFormant.setPeaking(fs, tuning::kVocalFormantFcHz, curFormantBoostDb, 1.6f);
+    mVocalPresence.setPeaking(fs, tuning::kVocalPresenceFcHz, curVocalBoostDb, 1.1f);
+    mConsonantPluck.setPeaking(fs, tuning::kConsonantFcHz, curConsonantBoostDb, 1.3f);
+    mUltraAirShelf.setHighShelf(fs, tuning::kUltraAirShelfHz, curAirBoostDb, 0.707f);
 
-    sPresence.setPeaking(fs, 3800.0f, curSideBoostDb, 0.8f);
-    sAirShelf.setHighShelf(fs, 12000.0f, curAirBoostDb * 0.6f, 0.707f);
+    sPresence.setPeaking(fs, tuning::kSidePresenceFcHz, curSideBoostDb, 0.8f);
+    sAirShelf.setHighShelf(fs, tuning::kSideAirShelfHz, curAirBoostDb * 0.6f, 0.707f);
 
     deEsserNotch.setPeaking(fs, curNotchFc, curDeEsserGainDb, 1.8f);
 
     const float guardDepth = fminf(1.2f, 0.35f * fmaxf(pAir, 0.0f));
-    mHarshGuard.setPeaking(fs, 3500.0f, -guardDepth, 0.9f);
+    mHarshGuard.setPeaking(fs, tuning::kHarshGuardFcHz, -guardDepth, 0.9f);
 
-    unmaskSidePeak.setPeaking(fs, 2500.0f, curUnmaskDb, 1.0f);
+    unmaskSidePeak.setPeaking(fs, tuning::kUnmaskFcHz, curUnmaskDb, 1.0f);
 
     if (xfeedDirty.load(std::memory_order_acquire)) {
         const int mode = xfeedPreset.load(std::memory_order_relaxed);
@@ -519,6 +489,7 @@ void DspEngine::updatePeqCoefficients(float dt, const PeqSnapshot& snap) {
     for (int b = 0; b < PEQ_SLOTS; ++b) {
         if (b < nBands) {
             const int bt = snap.types[b];
+            curPeqType[b] = bt;
             const float targetFc = snap.fc[b];
             const float targetGain = snap.gain[b];
             const float targetQ = snap.q[b];
@@ -551,8 +522,20 @@ void DspEngine::updatePeqCoefficients(float dt, const PeqSnapshot& snap) {
             }
         } else if (fabsf(curPeqGain[b]) > 0.01f) {
             curPeqGain[b] = curPeqGain[b] * invAlpha;
-            peqL[b].setPeaking(fs, curPeqFc[b], curPeqGain[b], curPeqQ[b]);
-            peqR[b].setPeaking(fs, curPeqFc[b], curPeqGain[b], curPeqQ[b]);
+            switch (curPeqType[b]) {
+                case 1:
+                    peqL[b].setLowShelf(fs, curPeqFc[b], curPeqGain[b], curPeqQ[b]);
+                    peqR[b].setLowShelf(fs, curPeqFc[b], curPeqGain[b], curPeqQ[b]);
+                    break;
+                case 2:
+                    peqL[b].setHighShelf(fs, curPeqFc[b], curPeqGain[b], curPeqQ[b]);
+                    peqR[b].setHighShelf(fs, curPeqFc[b], curPeqGain[b], curPeqQ[b]);
+                    break;
+                default:
+                    peqL[b].setPeaking(fs, curPeqFc[b], curPeqGain[b], curPeqQ[b]);
+                    peqR[b].setPeaking(fs, curPeqFc[b], curPeqGain[b], curPeqQ[b]);
+                    break;
+            }
             stillSmoothing = true;
         }
     }
@@ -570,8 +553,6 @@ void DspEngine::updatePeqCoefficients(float dt, const PeqSnapshot& snap) {
     // 7000 Hz menaruh titik center cukup dekat dengan 10 kHz sehingga boost-nya
     // benar-benar muncul di pita yang diuji, tanpa menyentuh 60 Hz / 300 Hz /
     // 3 kHz (terverifikasi: pergeseran <= 0,05 dB di pita-pita itu).
-    static constexpr float kPresetAirShelfHz = 7000.0f;
-
     // [F-06] Koefisien shelf preset bergantung pada sampleRate, pBass, dan pAir —
     // bukan pada sample. Semula keempatnya dihitung ulang di dalam
     // processFrame() yang dipanggil per sample: 4x setLowShelf/setHighShelf per
@@ -604,19 +585,19 @@ void DspEngine::updatePeqCoefficients(float dt, const PeqSnapshot& snap) {
         // [TRACE] Catat koefisien shelf bass statis yang dihitung ini
         // (sama persis dengan yang di-set ke presetStaticLowShelfL).
         const float a = std::pow(10.0f, presetBassDb / 40.0f);
-        const float shelfG = std::tan(static_cast<float>(M_PI) * 105.0f / fs) * std::sqrt(a);
-        const float shelfM0 = a * a;
+        const float shelfG = std::tan(static_cast<float>(M_PI) * tuning::kPresetBassShelfHz / fs) * std::sqrt(a);
+        const float shelfM0 = 1.0f;
         const float shelfM1 = (1.0f / 0.707f) * a * (a - 1.0f);
-        // [TRACE] Kirim ke telemetryData agar bisa dibaca Java.
-        telemetryData.dbgShelfG = shelfG;
-        telemetryData.dbgShelfM0 = shelfM0;
-        telemetryData.dbgShelfM1 = shelfM1;
+        // [TRACE] Simpan ke member agar dipublikasikan lewat seqlock.
+        dbgShelfG = shelfG;
+        dbgShelfM0 = shelfM0;
+        dbgShelfM1 = shelfM1;
 
-        presetStaticLowShelfL.setLowShelf(fs, 105.0f, presetBassDb, 0.707f);
-        presetStaticLowShelfR.setLowShelf(fs, 105.0f, presetBassDb, 0.707f);
-        // [FIX-AIR] Center 7 kHz, bukan 12,5 kHz — lihat kPresetAirShelfHz.
-        presetStaticHighShelfL.setHighShelf(fs, kPresetAirShelfHz, presetAirDb, 0.707f);
-        presetStaticHighShelfR.setHighShelf(fs, kPresetAirShelfHz, presetAirDb, 0.707f);
+        presetStaticLowShelfL.setLowShelf(fs, tuning::kPresetBassShelfHz, presetBassDb, 0.707f);
+        presetStaticLowShelfR.setLowShelf(fs, tuning::kPresetBassShelfHz, presetBassDb, 0.707f);
+        // [FIX-AIR] Center 7 kHz, bukan 12,5 kHz — lihat tuning::kPresetAirShelfHz.
+        presetStaticHighShelfL.setHighShelf(fs, tuning::kPresetAirShelfHz, presetAirDb, 0.707f);
+        presetStaticHighShelfR.setHighShelf(fs, tuning::kPresetAirShelfHz, presetAirDb, 0.707f);
     }
 
 // [CRITICAL] NO FAST-MATH: processFrame berisi rantai ~50 filter IIR/biquad, AGC,
@@ -629,7 +610,7 @@ void DspEngine::processFrame(
     float pTransient,
     float pWidth, float pDeEsser, float pCrossfeed, float pAgc,
     float pLimiter, float pLoudness, float pPunch, float pBody, float pSat,
-    float limiterCeiling, float baseFeed, float& currentVocalAccum
+    float limiterCeiling, float& currentVocalAccum
 ) {
     // [FIX-AGC] Simpan sinyal MASUKAN sebelum dilewatkan shelf preset.
     //
@@ -697,16 +678,13 @@ void DspEngine::processFrame(
 
     // [TRACE] Nilai yang dibaca detektor AGC (sinyal pra-shelf) — sumber
     // kebenaran kenapa slowRms bisa terukur ~0 padahal output bukan nol.
-    telemetryData.dbgLAtDetector = detInL;
+    dbgLAtDetector = detInL;
 
     float currentSampleRms = std::sqrt((detInL * detInL + detInR * detInR) * 0.5f);
     if (!std::isfinite(currentSampleRms) || currentSampleRms < 0.0f) currentSampleRms = 0.0f;
 
     medRms = medRms * 0.999f + currentSampleRms * 0.001f + 1e-25f;
     slowRms = slowRms * 0.99995f + currentSampleRms * 0.00005f + 1e-25f;
-    if (!std::isfinite(medRms)) medRms = 0.1f;
-    if (!std::isfinite(slowRms)) slowRms = 0.1f;
-
     if (!std::isfinite(medRms)) medRms = 0.1f;
     if (!std::isfinite(slowRms)) slowRms = 0.1f;
 
@@ -836,7 +814,7 @@ void DspEngine::processFrame(
     m = mConsonantPluck.process(m);
     m = mUltraAirShelf.process(m);
 
-#if defined(__arm__) || defined(__aarch64__)
+#if defined(__ARM_NEON)
     processEssBandBatchNEON(m, essBand, essEnv);
 #else
     for (int e = 0; e < 3; ++e) {
@@ -991,6 +969,20 @@ void DspEngine::processFrame(
     r *= currentGain;
 }
 
+float DspEngine::computeTargetPreampLinear(const PeqSnapshot& snap) const {
+    const float manualPreamp = preampGain.load(std::memory_order_relaxed);
+    const float safeManual = std::isfinite(manualPreamp) ? fminf(fmaxf(manualPreamp, 0.25f), 4.0f) : 1.0f;
+    if (!snap.enabled) {
+        return safeManual;
+    }
+    const float targetPreampDb = std::isfinite(snap.preampDb) ? fminf(fmaxf(snap.preampDb, -24.0f), 24.0f) : 0.0f;
+    const float peqPreampLinear = std::pow(10.0f, targetPreampDb / 20.0f);
+    if (fabsf(safeManual - peqPreampLinear) < 0.005f) {
+        return safeManual;
+    }
+    return safeManual * peqPreampLinear;
+}
+
 void DspEngine::process(float* buffer, int numSamples) {
     if (sampleRate < 8000) return;
 
@@ -1032,9 +1024,8 @@ void DspEngine::process(float* buffer, int numSamples) {
     // Snapshot remains pinned until the complete buffer has been processed.
     // Do not replace this with a second published-index load: the writer must
     // never be allowed to reuse the slot while PEQ coefficients are read.
-    const float targetPreampDb = snap.preampDb;
     const int peqN = snap.count;
-    const float targetPreampLinear = std::pow(10.0f, targetPreampDb / 20.0f);
+    const float targetPreampLinear = computeTargetPreampLinear(snap);
 
     // Sample-rate independent smoothing (25ms tau)
     const float tau = 0.025f;
@@ -1058,9 +1049,6 @@ void DspEngine::process(float* buffer, int numSamples) {
     const float pSat       = prm[14].load(std::memory_order_relaxed);
     const float limiterCeiling = 0.91f + 0.04f * pLimiter;
 
-    const int xpreset = xfeedPreset.load(std::memory_order_relaxed);
-    const float baseFeed = (xpreset == 1) ? 0.335f : ((xpreset == 2) ? 0.40f : 0.50f);
-
     float currentVocalAccum = 0.0f;
     uint64_t framesProcessed = 0;
 
@@ -1083,7 +1071,7 @@ void DspEngine::process(float* buffer, int numSamples) {
     if (framesProcessed == 0) {
         __android_log_print(ANDROID_LOG_DEBUG, "HoshiDsp", "SHELF[trace] bassDb=%f airDb=%f M0=%f M1=%f G=%f",
             (pBass - 1.0f) * 4.5f, (pAir - 1.0f) * 3.5f,
-            telemetryData.dbgShelfM0, telemetryData.dbgShelfM1, telemetryData.dbgShelfG);
+            dbgShelfM0, dbgShelfM1, dbgShelfG);
     }
 #endif
 
@@ -1109,7 +1097,7 @@ void DspEngine::process(float* buffer, int numSamples) {
         if (i == 0) {
             // [TRACE] Sample masuk pertama (float, preamp sudah
             // diaplikasikan, sebelum filter apapun).
-            telemetryData.dbgLAtEntry = fl;
+            dbgLAtEntry = fl;
         }
 
         // [FIX-7] Simpan sinyal kering untuk crossfade.
@@ -1124,14 +1112,16 @@ void DspEngine::process(float* buffer, int numSamples) {
         // tetap ter-update saat crossfade turun ke 0 (mencegah filter
         // "dingin" ketika dinyalakan lagi).
         if (adsp || curAdspWet > 0.001f) {
-            processFrame(fl, fr, pBass, pVocal, pAir, pWarm, pExciter, pTransient, pWidth, pDeEsser, pCrossfeed, pAgc, pLimiter, pLoudness, pPunch, pBody, pSat, limiterCeiling, baseFeed, currentVocalAccum);
+            processFrame(fl, fr, pBass, pVocal, pAir, pWarm, pExciter, pTransient, pWidth, pDeEsser, pCrossfeed, pAgc, pLimiter, pLoudness, pPunch, pBody, pSat, limiterCeiling, currentVocalAccum);
             // [TRACE] Nilai wet tepat pada saat crossfade dihitung
             // (sebelum campuran kering).
-            telemetryData.dbgWetAtCrossfade = curAdspWet;
+            dbgWetAtCrossfade = curAdspWet;
             if (curAdspWet < 0.999f) {
                 fl = dryL + (fl - dryL) * curAdspWet;
                 fr = dryR + (fr - dryR) * curAdspWet;
             }
+            if (!std::isfinite(fl)) fl = 0.0f;
+            if (!std::isfinite(fr)) fr = 0.0f;
         }
 
         // 2. Terapkan PEQ Koreksi Headphone Terakhir (Paling Dekat Dengan Telinga/Output)
@@ -1146,6 +1136,14 @@ void DspEngine::process(float* buffer, int numSamples) {
             }
             fl = fl * (1.0f - curPeqWet) + peqL_out * curPeqWet;
             fr = fr * (1.0f - curPeqWet) + peqR_out * curPeqWet;
+            if (!std::isfinite(fl)) {
+                fl = 0.0f;
+                for (int b = 0; b < PEQ_SLOTS; ++b) peqL[b].reset();
+            }
+            if (!std::isfinite(fr)) {
+                fr = 0.0f;
+                for (int b = 0; b < PEQ_SLOTS; ++b) peqR[b].reset();
+            }
         }
 
         if (fl > 0.95f) {
@@ -1168,56 +1166,59 @@ void DspEngine::process(float* buffer, int numSamples) {
 
     frameCounter.fetch_add(framesProcessed, std::memory_order_relaxed);
 
-    float dt_block = static_cast<float>(numSamples) / static_cast<float>(sampleRate);
-    float alpha_adapt = 1.0f - expf(-dt_block / 0.035f);
-    float inv_alpha = 1.0f - alpha_adapt;
-
     float totalPwr = envLow + envMid + envHigh + 1e-9f;
     float bassRatio = envLow / totalPwr;
     float midRatio = envMid / totalPwr;
     float highRatio = envHigh / totalPwr;
 
-    const float pWarm_local      = prm[3].load(std::memory_order_relaxed);
-    const float warmDiv = 1.0f / fmaxf(pWarm_local, 0.25f);
-    const bool clarityOn = btClarity.load(std::memory_order_relaxed);
-    const float pLoudness_local  = prm[11].load(std::memory_order_relaxed);
+    if (adsp || curAdspWet > 0.001f) {
+        float dt_block = static_cast<float>(numSamples) / static_cast<float>(sampleRate);
+        float alpha_adapt = 1.0f - expf(-dt_block / 0.035f);
+        float inv_alpha = 1.0f - alpha_adapt;
 
-    float targetMudCut = ((bassRatio > 0.40f) ? -2.0f : -1.2f) * warmDiv;
-    float targetLowMidGapCut = ((bassRatio > 0.40f) ? -1.5f : -0.8f) * warmDiv;
-    float targetWarmBoost = (pWarm_local > 1.0f) ? (pWarm_local - 1.0f) * 4.0f : (pWarm_local - 1.0f) * 3.0f;
-    float targetVocalBoost = ((midRatio > 0.35f) ? 2.2f : 1.6f) * pVocal;
-    float targetConsonant = ((highRatio < 0.20f) ? 1.0f : 0.4f) * pVocal;
-    float targetAirBoost = ((highRatio < 0.15f) ? 1.8f : 0.8f) * pAir;
-    float targetSideBoost = ((midRatio > 0.35f) ? 1.4f : 0.6f) * pWidth;
-    float targetExciter = ((highRatio < 0.20f) ? 0.03f : 0.01f) * pExciter;
+        const float pWarm_local      = prm[3].load(std::memory_order_relaxed);
+        const float warmDiv = 1.0f / fmaxf(pWarm_local, 0.25f);
+        const bool clarityOn = btClarity.load(std::memory_order_relaxed);
+        const float pLoudness_local  = prm[11].load(std::memory_order_relaxed);
 
-    float bassScale = fmaxf(0.15f, 1.0f - (bassRatio / 0.45f));
-    float targetVirtualBass = fmaxf(0.0f, 0.30f - bassRatio) * 0.15f;
-    if (bassRatio > 0.35f) { targetVirtualBass = (bassRatio - 0.35f) * 0.02f; }
-    targetVirtualBass = (targetVirtualBass * 0.3f + 0.05f * bassScale) * pBass;
+        float targetMudCut = ((bassRatio > 0.40f) ? -2.0f : -1.2f) * warmDiv;
+        float targetLowMidGapCut = ((bassRatio > 0.40f) ? -1.5f : -0.8f) * warmDiv;
+        float targetWarmBoost = (pWarm_local > 1.0f) ? (pWarm_local - 1.0f) * 4.0f : (pWarm_local - 1.0f) * 3.0f;
+        float targetVocalBoost = ((midRatio > 0.35f) ? 2.2f : 1.6f) * pVocal;
+        float targetConsonant = ((highRatio < 0.20f) ? 1.0f : 0.4f) * pVocal;
+        float targetAirBoost = ((highRatio < 0.15f) ? 1.8f : 0.8f) * pAir;
+        float targetSideBoost = ((midRatio > 0.35f) ? 1.4f : 0.6f) * pWidth;
+        float targetExciter = ((highRatio < 0.20f) ? 0.03f : 0.01f) * pExciter;
 
-    float volumeFactor = fmaxf(0.0f, 0.5f - systemVolume.load(std::memory_order_relaxed)) * 2.0f * pLoudness_local;
-    float fletcherBassBoost = volumeFactor * 0.04f;
-    targetVirtualBass = fminf(0.06f, targetVirtualBass + fletcherBassBoost);
-    if (clarityOn) targetVirtualBass = fminf(targetVirtualBass, 0.02f);
-    float fletcherAirBoost = volumeFactor * 1.5f;
-    targetAirBoost += fletcherAirBoost;
-    curFormantBoostDb = 0.8f + (volumeFactor * 0.6f);
+        float bassScale = fmaxf(0.15f, 1.0f - (bassRatio / 0.45f));
+        float targetVirtualBass = fmaxf(0.0f, 0.30f - bassRatio) * 0.15f;
+        if (bassRatio > 0.35f) { targetVirtualBass = (bassRatio - 0.35f) * 0.02f; }
+        targetVirtualBass = (targetVirtualBass * 0.3f + 0.05f * bassScale) * pBass;
 
-    curMudCutDb = curMudCutDb * inv_alpha + targetMudCut * alpha_adapt;
-    curLowMidGapCutDb = curLowMidGapCutDb * inv_alpha + targetLowMidGapCut * alpha_adapt;
-    curWarmBoostDb = curWarmBoostDb * inv_alpha + targetWarmBoost * alpha_adapt;
-    curVocalBoostDb = curVocalBoostDb * inv_alpha + targetVocalBoost * alpha_adapt;
-    curConsonantBoostDb = curConsonantBoostDb * inv_alpha + targetConsonant * alpha_adapt;
-    curSideBoostDb = curSideBoostDb * inv_alpha + targetSideBoost * alpha_adapt;
-    curAirBoostDb = curAirBoostDb * inv_alpha + targetAirBoost * alpha_adapt;
-    curExciterAmount = curExciterAmount * inv_alpha + targetExciter * alpha_adapt;
-    curVirtualBassAmount = curVirtualBassAmount * inv_alpha + targetVirtualBass * alpha_adapt;
+        float volumeFactor = fmaxf(0.0f, 0.5f - systemVolume.load(std::memory_order_relaxed)) * 2.0f * pLoudness_local;
+        float fletcherBassBoost = volumeFactor * 0.04f;
+        targetVirtualBass = fminf(0.06f, targetVirtualBass + fletcherBassBoost);
+        if (clarityOn) targetVirtualBass = fminf(targetVirtualBass, 0.02f);
+        float fletcherAirBoost = volumeFactor * 1.5f;
+        targetAirBoost += fletcherAirBoost;
+        float targetFormantBoost = (0.8f + (volumeFactor * 0.6f)) * pVocal;
 
-    int bestE = 0; if (essEnv[1] > essEnv[bestE]) bestE = 1; if (essEnv[2] > essEnv[bestE]) bestE = 2;
-    static const float essFc[3] = {5800.0f, 7500.0f, 9200.0f};
-    const float tgtFc = (essEnv[bestE] > 0.02f) ? essFc[bestE] : 7500.0f;
-    curNotchFc = curNotchFc * inv_alpha + tgtFc * alpha_adapt;
+        curMudCutDb = curMudCutDb * inv_alpha + targetMudCut * alpha_adapt;
+        curLowMidGapCutDb = curLowMidGapCutDb * inv_alpha + targetLowMidGapCut * alpha_adapt;
+        curWarmBoostDb = curWarmBoostDb * inv_alpha + targetWarmBoost * alpha_adapt;
+        curFormantBoostDb = curFormantBoostDb * inv_alpha + targetFormantBoost * alpha_adapt;
+        curVocalBoostDb = curVocalBoostDb * inv_alpha + targetVocalBoost * alpha_adapt;
+        curConsonantBoostDb = curConsonantBoostDb * inv_alpha + targetConsonant * alpha_adapt;
+        curSideBoostDb = curSideBoostDb * inv_alpha + targetSideBoost * alpha_adapt;
+        curAirBoostDb = curAirBoostDb * inv_alpha + targetAirBoost * alpha_adapt;
+        curExciterAmount = curExciterAmount * inv_alpha + targetExciter * alpha_adapt;
+        curVirtualBassAmount = curVirtualBassAmount * inv_alpha + targetVirtualBass * alpha_adapt;
+
+        int bestE = 0; if (essEnv[1] > essEnv[bestE]) bestE = 1; if (essEnv[2] > essEnv[bestE]) bestE = 2;
+        static const float essFc[3] = {5800.0f, 7500.0f, 9200.0f};
+        const float tgtFc = (essEnv[bestE] > 0.02f) ? essFc[bestE] : 7500.0f;
+        curNotchFc = curNotchFc * inv_alpha + tgtFc * alpha_adapt;
+    }
 
         // updateDynamicCoefficients is gone, we updated curFooDb directly above.
 
@@ -1251,6 +1252,12 @@ void DspEngine::process(float* buffer, int numSamples) {
         tSnap.agcPreGain = curPreGain;
         tSnap.slowRms = slowRms;
         tSnap.medRms = medRms;
+        tSnap.dbgLAtEntry = dbgLAtEntry;
+        tSnap.dbgLAtDetector = dbgLAtDetector;
+        tSnap.dbgWetAtCrossfade = dbgWetAtCrossfade;
+        tSnap.dbgShelfM0 = dbgShelfM0;
+        tSnap.dbgShelfM1 = dbgShelfM1;
+        tSnap.dbgShelfG = dbgShelfG;
 
         if (highRatio > 0.32f) std::strcpy(tSnap.dominantBand, "NATURAL BRIGHT");
         else if (midRatio > 0.42f) std::strcpy(tSnap.dominantBand, "CLEAR VOCAL");
@@ -1284,11 +1291,15 @@ void DspEngine::flush() {
     for (int e = 0; e < 3; ++e) { essBand[e].reset(); essEnv[e] = 0.0f; }
     curNotchFc = 7500.0f;
     curWarmBoostDb = 0.0f;
-    curAdspWet = 0.0f;
+    curAdspWet = adaptiveDspEnabled.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
+    const int snapIdx = publishedSnapshotIdx.load(std::memory_order_seq_cst);
+    curPreampLinear = computeTargetPreampLinear(peqSnapshots[snapIdx]);
+    dbgLAtEntry = 0.0f;
+    dbgLAtDetector = 0.0f;
+    dbgWetAtCrossfade = -1.0f;
     exciterHpfL.reset(); exciterHpfR.reset();
     exciterLpfL.reset(); exciterLpfR.reset();
     decorrHpf.reset(); decorrLpf.reset();
-    crossfeedLpfL.reset(); crossfeedLpfR.reset();
     // [FIX-BUG3] Reset spatial HRTF filters and ITD delay buffer on flush to
     // prevent audible pop/click artefacts on seek. Previously these were
     // only reset by init(), leaving stale IIR state across seek boundaries.
@@ -1311,7 +1322,7 @@ void DspEngine::flush() {
     transFastM = 0.0f; transSlowM = 0.0f;
     transFastS = 0.0f; transSlowS = 0.0f;
     dcOffsetL = 0.0f; dcOffsetR = 0.0f;
-    deEsserEnv = 0.0f; envelope = 0.0f; currentGain = 1.0f; samplesSinceLastUpdate = 0;
+    deEsserEnv = 0.0f; envelope = 0.0f; currentGain = 1.0f;
     slowRms = 0.1f;
     medRms = 0.1f;
     vocalEnv = 0.0f;
@@ -1399,42 +1410,55 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
 
     jclass cls = env->FindClass("com/naomi/hoshimusic/playback/dsp/DspTelemetry");
-    if (cls == nullptr) return JNI_ERR;
+    if (env->ExceptionCheck() || cls == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return JNI_ERR;
+    }
     g_cache.telemetryClass = reinterpret_cast<jclass>(env->NewGlobalRef(cls));
+    if (env->ExceptionCheck() || g_cache.telemetryClass == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        return JNI_ERR;
+    }
 
-    g_cache.bassRatio = env->GetFieldID(cls, "bassRatio", "F");
-    g_cache.midRatio = env->GetFieldID(cls, "midRatio", "F");
-    g_cache.highRatio = env->GetFieldID(cls, "highRatio", "F");
-    g_cache.curMudCutDb = env->GetFieldID(cls, "curMudCutDb", "F");
-    g_cache.curLowMidGapCutDb = env->GetFieldID(cls, "curLowMidGapCutDb", "F");
-    g_cache.curFormantBoostDb = env->GetFieldID(cls, "curFormantBoostDb", "F");
-    g_cache.curVocalBoostDb = env->GetFieldID(cls, "curVocalBoostDb", "F");
-    g_cache.curConsonantBoostDb = env->GetFieldID(cls, "curConsonantBoostDb", "F");
-    g_cache.curAirBoostDb = env->GetFieldID(cls, "curAirBoostDb", "F");
-    g_cache.curSideBoostDb = env->GetFieldID(cls, "curSideBoostDb", "F");
-    g_cache.curDeEsserGainDb = env->GetFieldID(cls, "curDeEsserGainDb", "F");
-    g_cache.curExciterAmount = env->GetFieldID(cls, "curExciterAmount", "F");
-    g_cache.curVirtualBassAmount = env->GetFieldID(cls, "curVirtualBassAmount", "F");
-    g_cache.curTransientDelta = env->GetFieldID(cls, "curTransientDelta", "F");
-    g_cache.peakEnvelope = env->GetFieldID(cls, "peakEnvelope", "F");
-    g_cache.limiterGainReductionDb = env->GetFieldID(cls, "limiterGainReductionDb", "F");
-    g_cache.vocalEnergy = env->GetFieldID(cls, "vocalEnergy", "F");
-    g_cache.totalFramesProcessed = env->GetFieldID(cls, "totalFramesProcessed", "J");
-    g_cache.appliedPeqRevision = env->GetFieldID(cls, "appliedPeqRevision", "I");
-    g_cache.nativeInitialized = env->GetFieldID(cls, "nativeInitialized", "Z");
-    g_cache.dominantBand = env->GetFieldID(cls, "dominantBand", "Ljava/lang/String;");
-    g_cache.sampleRate = env->GetFieldID(cls, "sampleRate", "I");
-    g_cache.adspWet = env->GetFieldID(cls, "adspWet", "F");
-    g_cache.adspEnabled = env->GetFieldID(cls, "adspEnabled", "Z");
-    g_cache.agcPreGain = env->GetFieldID(cls, "agcPreGain", "F");
-    g_cache.slowRms = env->GetFieldID(cls, "slowRms", "F");
-    g_cache.medRms = env->GetFieldID(cls, "medRms", "F");
-    g_cache.dbgLAtEntry = env->GetFieldID(cls, "dbgLAtEntry", "F");
-    g_cache.dbgLAtDetector = env->GetFieldID(cls, "dbgLAtDetector", "F");
-    g_cache.dbgWetAtCrossfade = env->GetFieldID(cls, "dbgWetAtCrossfade", "F");
-    g_cache.dbgShelfM0 = env->GetFieldID(cls, "dbgShelfM0", "F");
-    g_cache.dbgShelfM1 = env->GetFieldID(cls, "dbgShelfM1", "F");
-    g_cache.dbgShelfG = env->GetFieldID(cls, "dbgShelfG", "F");
+#define HOSHI_GET_FIELD(field, name, sig)                                    g_cache.field = env->GetFieldID(cls, name, sig);                         if (env->ExceptionCheck() || g_cache.field == nullptr) {                     if (env->ExceptionCheck()) env->ExceptionClear();                        env->DeleteLocalRef(cls);                                                env->DeleteGlobalRef(g_cache.telemetryClass);                            g_cache.telemetryClass = nullptr;                                        return JNI_ERR;                                                      }
+
+    HOSHI_GET_FIELD(bassRatio, "bassRatio", "F");
+    HOSHI_GET_FIELD(midRatio, "midRatio", "F");
+    HOSHI_GET_FIELD(highRatio, "highRatio", "F");
+    HOSHI_GET_FIELD(curMudCutDb, "curMudCutDb", "F");
+    HOSHI_GET_FIELD(curLowMidGapCutDb, "curLowMidGapCutDb", "F");
+    HOSHI_GET_FIELD(curFormantBoostDb, "curFormantBoostDb", "F");
+    HOSHI_GET_FIELD(curVocalBoostDb, "curVocalBoostDb", "F");
+    HOSHI_GET_FIELD(curConsonantBoostDb, "curConsonantBoostDb", "F");
+    HOSHI_GET_FIELD(curAirBoostDb, "curAirBoostDb", "F");
+    HOSHI_GET_FIELD(curSideBoostDb, "curSideBoostDb", "F");
+    HOSHI_GET_FIELD(curDeEsserGainDb, "curDeEsserGainDb", "F");
+    HOSHI_GET_FIELD(curExciterAmount, "curExciterAmount", "F");
+    HOSHI_GET_FIELD(curVirtualBassAmount, "curVirtualBassAmount", "F");
+    HOSHI_GET_FIELD(curTransientDelta, "curTransientDelta", "F");
+    HOSHI_GET_FIELD(peakEnvelope, "peakEnvelope", "F");
+    HOSHI_GET_FIELD(limiterGainReductionDb, "limiterGainReductionDb", "F");
+    HOSHI_GET_FIELD(vocalEnergy, "vocalEnergy", "F");
+    HOSHI_GET_FIELD(totalFramesProcessed, "totalFramesProcessed", "J");
+    HOSHI_GET_FIELD(appliedPeqRevision, "appliedPeqRevision", "I");
+    HOSHI_GET_FIELD(nativeInitialized, "nativeInitialized", "Z");
+    HOSHI_GET_FIELD(dominantBand, "dominantBand", "Ljava/lang/String;");
+    HOSHI_GET_FIELD(sampleRate, "sampleRate", "I");
+    HOSHI_GET_FIELD(adspWet, "adspWet", "F");
+    HOSHI_GET_FIELD(adspEnabled, "adspEnabled", "Z");
+    HOSHI_GET_FIELD(agcPreGain, "agcPreGain", "F");
+    HOSHI_GET_FIELD(slowRms, "slowRms", "F");
+    HOSHI_GET_FIELD(medRms, "medRms", "F");
+    HOSHI_GET_FIELD(dbgLAtEntry, "dbgLAtEntry", "F");
+    HOSHI_GET_FIELD(dbgLAtDetector, "dbgLAtDetector", "F");
+    HOSHI_GET_FIELD(dbgWetAtCrossfade, "dbgWetAtCrossfade", "F");
+    HOSHI_GET_FIELD(dbgShelfM0, "dbgShelfM0", "F");
+    HOSHI_GET_FIELD(dbgShelfM1, "dbgShelfM1", "F");
+    HOSHI_GET_FIELD(dbgShelfG, "dbgShelfG", "F");
+
+#undef HOSHI_GET_FIELD
+    env->DeleteLocalRef(cls);
 
     return JNI_VERSION_1_6;
 }
@@ -1455,19 +1479,36 @@ JNIEXPORT void JNICALL Java_com_naomi_hoshimusic_playback_dsp_DspNativeEngine_na
 
 JNIEXPORT void JNICALL Java_com_naomi_hoshimusic_playback_dsp_DspNativeEngine_nativeProcess(JNIEnv* env, jobject thiz, jlong handle, jobject buffer, jint length, jint offset) {
     auto* dsp = reinterpret_cast<hoshi::DspEngine*>(handle);
-    if (dsp && buffer) {
-        const jlong capacity = env->GetDirectBufferCapacity(buffer);
-        // [FIX-3] GetDirectBufferAddress() mengabaikan position(); ia selalu
-        // mengembalikan alamat DASAR buffer. Kalau Kotlin mengirim buffer yang
-        // position()-nya bukan 0, wilayah yang diproses adalah salah. Karena itu
-        // offset dari position() kini dilewatkan eksplisit.
-        if (offset < 0) offset = 0;
-        if (length > capacity - offset) length = static_cast<jint>(capacity - offset);
-        if (length < 8) return;
-        length &= ~7; // Must be multiple of 8 (Float Stereo frame)
+    if (!dsp || !buffer) return;
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (capacity <= 0) return;
+    if (offset < 0) offset = 0;
+    if (static_cast<jlong>(offset) >= capacity) return;
+    const jlong avail = capacity - static_cast<jlong>(offset);
+    if (length <= 0) return;
+    if (static_cast<jlong>(length) > avail) length = static_cast<jint>(avail);
+    if (length < 8) return;
+    length &= ~7; // Must be multiple of 8 (Float Stereo frame)
 
-        float* base = static_cast<float*>(env->GetDirectBufferAddress(buffer));
-        if (base) dsp->process(base + (offset / 4), length / 8);
+    auto* baseBytes = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
+    if (!baseBytes) return;
+    uint8_t* ptr = baseBytes + offset;
+    if ((reinterpret_cast<uintptr_t>(ptr) & (alignof(float) - 1)) == 0) {
+        dsp->process(reinterpret_cast<float*>(ptr), length / 8);
+    } else {
+        // Arbitrary unaligned byte offset: process via aligned stack chunks to avoid UB
+        constexpr int kChunkFloats = 1024;
+        constexpr int kChunkBytes = kChunkFloats * static_cast<int>(sizeof(float));
+        alignas(16) float tmp[kChunkFloats];
+        int remaining = length;
+        while (remaining >= 8) {
+            const int chunkBytes = (remaining < kChunkBytes) ? remaining : kChunkBytes;
+            std::memcpy(tmp, ptr, static_cast<size_t>(chunkBytes));
+            dsp->process(tmp, chunkBytes / 8);
+            std::memcpy(ptr, tmp, static_cast<size_t>(chunkBytes));
+            ptr += chunkBytes;
+            remaining -= chunkBytes;
+        }
     }
 }
 
@@ -1582,19 +1623,6 @@ JNIEXPORT void JNICALL Java_com_naomi_hoshimusic_playback_dsp_DspNativeEngine_na
 JNIEXPORT void JNICALL Java_com_naomi_hoshimusic_playback_dsp_DspNativeEngine_nativeSetCrossfeedPreset(JNIEnv* env, jobject thiz, jlong handle, jint preset) {
     auto* dsp = reinterpret_cast<hoshi::DspEngine*>(handle);
     if (dsp) dsp->setSpatialAudioMode(preset);
-}
-
-JNIEXPORT void JNICALL Java_com_naomi_hoshimusic_playback_dsp_DspNativeEngine_nativeSetPeqBand(JNIEnv* env, jobject thiz, jlong handle, jint slot, jint type, jfloat fc, jfloat gain, jfloat q) {
-    auto* dsp = reinterpret_cast<hoshi::DspEngine*>(handle);
-    if (dsp) {
-        if (!std::isfinite(fc) || !std::isfinite(gain) || !std::isfinite(q)) return;
-        dsp->setPeqBand(slot, type, fc, gain, q);
-    }
-}
-
-JNIEXPORT void JNICALL Java_com_naomi_hoshimusic_playback_dsp_DspNativeEngine_nativeSetPeqCount(JNIEnv* env, jobject thiz, jlong handle, jint n) {
-    auto* dsp = reinterpret_cast<hoshi::DspEngine*>(handle);
-    if (dsp) dsp->setPeqCount(n);
 }
 
 JNIEXPORT void JNICALL Java_com_naomi_hoshimusic_playback_dsp_DspNativeEngine_nativeRelease(JNIEnv* env, jobject thiz, jlong handle) {

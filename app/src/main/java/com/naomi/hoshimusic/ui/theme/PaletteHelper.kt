@@ -1,6 +1,5 @@
 package com.naomi.hoshimusic.ui.theme
 
-import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
@@ -70,9 +69,11 @@ fun rememberHeroPalette(
     val animatedAccent by animateColorAsState(rawPalette.accentColor, tween(500), label = "heroAccent")
     val animatedAmbient by animateColorAsState(rawPalette.ambientColor, tween(500), label = "heroAmbient")
 
-    return HeroPalette(
-        accentColor = animatedAccent,
-        ambientColor = animatedAmbient,
-        onAccentColor = rawPalette.onAccentColor
-    )
+    return remember(animatedAccent, animatedAmbient, rawPalette.onAccentColor) {
+        HeroPalette(
+            accentColor = animatedAccent,
+            ambientColor = animatedAmbient,
+            onAccentColor = rawPalette.onAccentColor
+        )
+    }
 }

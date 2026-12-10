@@ -5,6 +5,7 @@ package com.naomi.hoshimusic.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -13,14 +14,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.naomi.hoshimusic.BuildConfig
 import com.naomi.hoshimusic.data.*
 import com.naomi.hoshimusic.playback.dsp.CustomDspPreset
 import com.naomi.hoshimusic.playback.dsp.DspPresets
-import com.naomi.hoshimusic.BuildConfig
-import com.naomi.hoshimusic.ui.PlaybackViewModel
 import com.naomi.hoshimusic.ui.navigation.MainScreen
 import com.naomi.hoshimusic.ui.settings.*
 import java.util.*
+import kotlin.math.abs
 
 @Composable
 internal fun SettingsContent(
@@ -76,6 +77,8 @@ internal fun SettingsContent(
     onToggleLowLatencyAudio: (Boolean) -> Unit = {},
     aiTaggingEnabled: Boolean = true,
     onToggleAiTagging: (Boolean) -> Unit = {},
+    lowDeviceFeatureEnabled: Boolean = false,
+    onToggleLowDeviceFeature: (Boolean) -> Unit = {},
     routeProfiles: Map<String, String>,
     onClearRouteProfiles: () -> Unit,
     onActiveMainScreenChange: (MainScreen) -> Unit,
@@ -87,16 +90,39 @@ internal fun SettingsContent(
     var showSpatialAudioDialog by remember { mutableStateOf(false) }
     var showPeqDialog by remember { mutableStateOf(false) }
     var showPatchNotesDialog by remember { mutableStateOf(false) }
-    
+
     val selectedDspTitle = customDspPresets.firstOrNull { it.id == dspPresetId }?.title
         ?: DspPresets.builtinById(dspPresetId)?.title ?: "Reference"
+    val activePeqName = peqProfiles.firstOrNull { it.id == activePeqProfileId }?.name
 
-    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
         item {
-            SettingsGroup(title = "Audio & Perpustakaan") {
-                SettingsItem(icon = Icons.Rounded.FolderSpecial, title = "Folder Musik Utama", subtitle = selectedMusicFolder ?: "Pilih satu folder khusus untuk memindai lagu", onClick = onSelectMusicFolder)
+            SettingsGroupCard(title = "Perpustakaan & Lirik") {
+                SettingsClickRow(
+                    icon = Icons.Rounded.FolderSpecial,
+                    title = "Folder Musik Utama",
+                    subtitle = selectedMusicFolder ?: "Pilih satu folder khusus untuk memindai lagu",
+                    onClick = onSelectMusicFolder,
+                    active = !selectedMusicFolder.isNullOrBlank()
+                )
                 SettingsDivider()
-                SettingsItem(icon = Icons.Rounded.Lyrics, title = "Prioritas Lirik", subtitle = if (lyricPriority == LyricSourcePriority.EXTERNAL_FIRST) "Utamakan file lirik (.lrc)" else "Utamakan lirik di dalam metadata", onClick = { showLyricPriorityDialog = true })
+                SettingsClickRow(
+                    icon = Icons.Rounded.Lyrics,
+                    title = "Prioritas Lirik",
+                    subtitle = if (lyricPriority == LyricSourcePriority.EXTERNAL_FIRST) {
+                        "Utamakan file lirik (.lrc)"
+                    } else {
+                        "Utamakan lirik di dalam metadata"
+                    },
+                    onClick = { showLyricPriorityDialog = true }
+                )
+                SettingsDivider()
                 SettingsToggle(
                     icon = Icons.Rounded.Translate,
                     title = "Romanisasi",
@@ -104,6 +130,7 @@ internal fun SettingsContent(
                     checked = romanizationEnabled,
                     onCheckedChange = onToggleRomanization
                 )
+                SettingsDivider()
                 SettingsToggle(
                     icon = Icons.Rounded.Translate,
                     title = "Mode Terjemahan",
@@ -111,15 +138,50 @@ internal fun SettingsContent(
                     checked = translationMode,
                     onCheckedChange = onToggleTranslationMode
                 )
-                SettingsItem(
+                SettingsDivider()
+                SettingsClickRow(
                     icon = Icons.Rounded.EditNote,
                     title = "Editor Lirik & AI Workbench",
                     subtitle = "Koreksi terjemahan secara manual atau gunakan bantuan AI luar (Dual-Pane)",
                     onClick = { onActiveMainScreenChange(MainScreen.TranslationWorkbench) }
                 )
-                SettingsToggle(icon = Icons.Rounded.Tune, title = "Gapless Playback", subtitle = "Putar lagu tanpa jeda sunyi antar track", checked = gaplessEnabled, onCheckedChange = onToggleGapless)
-                SettingsToggle(icon = Icons.Rounded.FastForward, title = "Auto Skip Intro & Outro", subtitle = "Lewati intro dan outro secara otomatis menggunakan data lirik", checked = autoSkipIntroOutro, onCheckedChange = onToggleAutoSkip)
-                SettingsToggle(icon = Icons.Rounded.Tune, title = "Normalisasi Volume", subtitle = "Seimbangkan volume secara otomatis (ReplayGain)", checked = normalizationEnabled, onCheckedChange = onToggleNormalization)
+                SettingsDivider()
+                SettingsToggle(
+                    icon = Icons.Rounded.AudioFile,
+                    title = "Filter Durasi",
+                    subtitle = "Sembunyikan file di bawah 30 detik",
+                    checked = filterShortTracks,
+                    onCheckedChange = onToggleFilterShortTracks
+                )
+            }
+        }
+
+        item {
+            SettingsGroupCard(title = "Pemutaran & Mesin Audio") {
+                SettingsToggle(
+                    icon = Icons.Rounded.Tune,
+                    title = "Gapless Playback",
+                    subtitle = "Putar lagu tanpa jeda sunyi antar track",
+                    checked = gaplessEnabled,
+                    onCheckedChange = onToggleGapless
+                )
+                SettingsDivider()
+                SettingsToggle(
+                    icon = Icons.Rounded.FastForward,
+                    title = "Auto Skip Intro & Outro",
+                    subtitle = "Lewati intro dan outro secara otomatis menggunakan data lirik",
+                    checked = autoSkipIntroOutro,
+                    onCheckedChange = onToggleAutoSkip
+                )
+                SettingsDivider()
+                SettingsToggle(
+                    icon = Icons.Rounded.Tune,
+                    title = "Normalisasi Volume",
+                    subtitle = "Seimbangkan volume secara otomatis (ReplayGain)",
+                    checked = normalizationEnabled,
+                    onCheckedChange = onToggleNormalization
+                )
+                SettingsDivider()
                 SettingsToggle(
                     icon = Icons.Rounded.Bolt,
                     title = "Boutique Bypass (Eksperimental)",
@@ -127,6 +189,7 @@ internal fun SettingsContent(
                     checked = boutiqueBypassEnabled,
                     onCheckedChange = onToggleBoutiqueBypass
                 )
+                SettingsDivider()
                 SettingsToggle(
                     icon = Icons.Rounded.Speed,
                     title = "Low Latency Mode (AAudio)",
@@ -134,6 +197,7 @@ internal fun SettingsContent(
                     checked = lowLatencyAudioEnabled,
                     onCheckedChange = onToggleLowLatencyAudio
                 )
+                SettingsDivider()
                 SettingsToggle(
                     icon = Icons.Rounded.AutoAwesome,
                     title = "AI Auto-Tagging (Beta)",
@@ -141,24 +205,46 @@ internal fun SettingsContent(
                     checked = aiTaggingEnabled,
                     onCheckedChange = onToggleAiTagging
                 )
+            }
+        }
+
+        item {
+            SettingsGroupCard(title = "DSP & Akustik") {
+                SettingsToggle(
+                    icon = Icons.Rounded.GraphicEq,
+                    title = "DSP Engine",
+                    subtitle = "Mastering adaptif: EQ, bass, stage & loudness",
+                    checked = dspEnabled,
+                    onCheckedChange = onSetDspEnabled
+                )
                 SettingsDivider()
-                SettingsToggle(icon = Icons.Rounded.GraphicEq, title = "DSP Engine", subtitle = "Mastering adaptif: EQ, bass, stage & loudness", checked = dspEnabled, onCheckedChange = onSetDspEnabled)
-                SettingsItem(icon = Icons.Rounded.Equalizer, title = "Preset DSP", subtitle = selectedDspTitle, onClick = { showDspPresetDialog = true })
-                
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Preamp (-6..+6 dB)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        Text(String.format(Locale.US, "%+.1f dB", preampDb), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Slider(
-                        value = preampDb.coerceIn(-6f, 6f),
-                        onValueChange = { onSetPreampDb(it) },
-                        valueRange = -6f..6f,
-                        steps = 23
-                    )
-                }
+                SettingsClickRow(
+                    icon = Icons.Rounded.Equalizer,
+                    title = "Preset DSP",
+                    subtitle = selectedDspTitle,
+                    onClick = { showDspPresetDialog = true },
+                    active = dspEnabled
+                )
+                DspPresetChipBar(
+                    selectedPresetId = dspPresetId,
+                    customPresets = customDspPresets,
+                    enabled = dspEnabled,
+                    onSelectPreset = onSelectDspPreset,
+                    onOpenPresetDialog = { showDspPresetDialog = true }
+                )
                 SettingsDivider()
-                SettingsItem(
+                SettingsSlider(
+                    icon = Icons.Rounded.VolumeUp,
+                    title = "Preamp (-6..+6 dB)",
+                    value = preampDb.coerceIn(-6f, 6f),
+                    onValueChange = onSetPreampDb,
+                    valueRange = -6f..6f,
+                    steps = 23,
+                    valueLabel = String.format(Locale.US, "%+.1f dB", preampDb),
+                    active = abs(preampDb) > 0.05f
+                )
+                SettingsDivider()
+                SettingsClickRow(
                     icon = Icons.Rounded.BluetoothAudio,
                     title = "BT Clarity Guard",
                     subtitle = when {
@@ -170,10 +256,19 @@ internal fun SettingsContent(
                     onClick = {
                         if (!hasBluetoothPermission) onRequestBluetoothPermission()
                         else showBtGuardDialog = true
-                    }
+                    },
+                    active = hasBluetoothPermission && btGuardMode != 2
                 )
-                SettingsToggle(icon = Icons.Rounded.SpatialAudio, title = "Ambience Mode", subtitle = "Ruang dengar virtual (FDN reflections) — disarankan untuk earphone", checked = ambienceEnabled, onCheckedChange = onToggleAmbience)
-                SettingsItem(
+                SettingsDivider()
+                SettingsToggle(
+                    icon = Icons.Rounded.SpatialAudio,
+                    title = "Ambience Mode",
+                    subtitle = "Ruang dengar virtual (FDN reflections) — disarankan untuk earphone",
+                    checked = ambienceEnabled,
+                    onCheckedChange = onToggleAmbience
+                )
+                SettingsDivider()
+                SettingsClickRow(
                     icon = Icons.Rounded.Headset,
                     title = "Spatial Audio",
                     subtitle = when (spatialAudioPreset) {
@@ -181,49 +276,112 @@ internal fun SettingsContent(
                         2 -> "Mode Studio (Close)"
                         else -> "Mode Standar (Binaural)"
                     },
-                    onClick = { showSpatialAudioDialog = true }
+                    onClick = { showSpatialAudioDialog = true },
+                    active = spatialAudioEnabled
                 )
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Profil perangkat aktif: ${routeProfiles.size} tersimpan", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(enabled = routeProfiles.isNotEmpty(), onClick = onClearRouteProfiles) { Text("Hapus") }
+                SettingsDivider()
+                SettingsClickRow(
+                    icon = Icons.Rounded.Hearing,
+                    title = "Koreksi Headphone (AutoEq)",
+                    subtitle = activePeqName ?: "Tidak aktif — ketuk untuk pilih/impor .txt",
+                    onClick = { showPeqDialog = true },
+                    active = activePeqName != null
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 72.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Profil perangkat aktif: ${routeProfiles.size} tersimpan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(
+                        enabled = routeProfiles.isNotEmpty(),
+                        onClick = onClearRouteProfiles,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(
+                            text = "Hapus",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-                SettingsToggle(icon = Icons.Rounded.AudioFile, title = "Filter Durasi", subtitle = "Sembunyikan file di bawah 30 detik", checked = filterShortTracks, onCheckedChange = onToggleFilterShortTracks)
             }
         }
 
         item {
-            SettingsGroup(title = "Antarmuka") {
-                SettingsItem(icon = Icons.Rounded.Palette, title = "Tema Aplikasi", subtitle = when(appTheme) { 1 -> "Terang"; 2 -> "Gelap"; else -> "Ikuti Sistem" }, onClick = { onSetAppTheme((appTheme + 1) % 3) })
+            SettingsGroupCard(title = "Antarmuka") {
+                SettingsClickRow(
+                    icon = Icons.Rounded.Palette,
+                    title = "Tema Aplikasi",
+                    subtitle = when (appTheme) {
+                        1 -> "Terang"
+                        2 -> "Gelap"
+                        else -> "Ikuti Sistem"
+                    },
+                    onClick = { onSetAppTheme((appTheme + 1) % 3) }
+                )
                 SettingsDivider()
-                SettingsToggle(icon = Icons.Rounded.ColorLens, title = "Warna Dinamis", subtitle = "Aksen UI mengikuti warna album", checked = dynamicColorEnabled, onCheckedChange = onToggleDynamicColor)
+                SettingsToggle(
+                    icon = Icons.Rounded.ColorLens,
+                    title = "Warna Dinamis",
+                    subtitle = "Aksen UI mengikuti warna album",
+                    checked = dynamicColorEnabled,
+                    onCheckedChange = onToggleDynamicColor
+                )
                 SettingsDivider()
                 SettingsToggle(
                     icon = Icons.Rounded.DirectionsCar,
                     title = "Mode Kendara (Forced Landscape)",
                     subtitle = "Kunci layar ke mendatar & fokus pada pemutar saja",
                     checked = landscapeDualPaneEnabled,
-                    onToggleLandscapeDualPane
+                    onCheckedChange = onToggleLandscapeDualPane
+                )
+                SettingsDivider()
+                SettingsToggle(
+                    icon = Icons.Rounded.Speed,
+                    title = "Low Device Feature",
+                    subtitle = "Kurangi beberapa animasi, efek render visual (blur/bayangan), dan beban UI agar geser & navigasi tetap mulus di perangkat spesifikasi rendah tanpa memengaruhi pemutaran atau kegunaan.",
+                    checked = lowDeviceFeatureEnabled,
+                    onCheckedChange = onToggleLowDeviceFeature
                 )
             }
         }
 
         item {
-            SettingsGroup(title = "Lainnya") {
-                SettingsItem(
+            SettingsGroupCard(title = "Lainnya") {
+                SettingsClickRow(
                     icon = Icons.Rounded.HistoryEdu,
                     title = "Catatan Perubahan (Patch Notes)",
                     subtitle = "Lihat riwayat pembaruan aplikasi",
                     onClick = { showPatchNotesDialog = true }
                 )
                 SettingsDivider()
-                SettingsItem(icon = Icons.Rounded.Info, title = "Versi Aplikasi", subtitle = "${BuildConfig.VERSION_NAME} (Autonomous Audio Engine Build)", onClick = {})
+                SettingsClickRow(
+                    icon = Icons.Rounded.Info,
+                    title = "Versi Aplikasi",
+                    subtitle = "${BuildConfig.VERSION_NAME} (Autonomous Audio Engine Build)",
+                    onClick = {}
+                )
             }
         }
-        item { Spacer(Modifier.height(32.dp)) }
     }
 
     if (showLyricPriorityDialog) {
-        LyricPriorityDialog(currentPriority = lyricPriority, onSelect = { onSetLyricPriority(it); showLyricPriorityDialog = false }, onDismiss = { showLyricPriorityDialog = false })
+        LyricPriorityDialog(
+            currentPriority = lyricPriority,
+            onSelect = { onSetLyricPriority(it); showLyricPriorityDialog = false },
+            onDismiss = { showLyricPriorityDialog = false }
+        )
     }
     if (showDspPresetDialog) {
         DspPresetDialog(
@@ -236,13 +394,18 @@ internal fun SettingsContent(
         )
     }
     if (showBtGuardDialog) {
-        BtGuardModeDialog(currentMode = btGuardMode, onSelect = { onSelectBtGuardMode(it); showBtGuardDialog = false }, onDismiss = { showBtGuardDialog = false })
+        BtGuardModeDialog(
+            currentMode = btGuardMode,
+            onSelect = { onSelectBtGuardMode(it); showBtGuardDialog = false },
+            onDismiss = { showBtGuardDialog = false }
+        )
     }
     if (showSpatialAudioDialog) {
         SpatialAudioDialog(
             currentPreset = spatialAudioPreset,
-            onSelect = { onSelectSpatialAudioPreset(it); showSpatialAudioDialog = false },
-            onDismiss = { showSpatialAudioDialog = false }
+            onSelect = { onSelectSpatialAudioPreset(it); onToggleSpatialAudio(true); showSpatialAudioDialog = false },
+            onDismiss = { showSpatialAudioDialog = false },
+            onEnableSpatial = { if (!spatialAudioEnabled) onToggleSpatialAudio(true) }
         )
     }
     if (showPeqDialog) {

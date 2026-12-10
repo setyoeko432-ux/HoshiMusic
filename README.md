@@ -1,146 +1,90 @@
-# Hoshi Music
+# HoshiMusic
 
-Pemutar musik Android **lokal, pribadi, tanpa iklan, tanpa akun, dan tanpa izin jaringan** (tanpa `INTERNET` / `ACCESS_NETWORK_STATE`).
+Pemutar musik Android **100% lokal, pribadi, tanpa iklan, tanpa akun, dan tanpa koneksi internet**. Semua lagu, lirik, playlist, dan pengaturan audio tersimpan sepenuhnya di perangkat Anda.
 
-## Informasi Build
+---
 
-| Komponen | Detail |
+## Ringkasan Build Saat Ini
+
+| Info | Detail |
 |---|---|
-| **Versi** | 1.4.6 |
-| **Version Code** | 21 |
-| **Application ID** | `com.naomi.hoshimusic` |
-| **Min Android** | 8.0 / API 26 |
-| **Target / Compile SDK** | 35 |
-| **NDK** | 26.1.10909125 |
-| **Bahasa** | Kotlin + Jetpack Compose (Material 3) |
-| **Modul** | `:app` (Android), `:shared` (KMP Compose Multiplatform) |
+| **Versi Aplikasi** | 1.5.0 (Build 23) |
+| **Kompatibilitas** | Android 8.0 (Oreo) ke atas |
+| **Target Sistem** | Android 16 (SDK 36) |
+| **Tampilan** | Material 3 Expressive (Warm Amber + dukungan Material You) |
+| **Privasi** | Tanpa izin internet & tanpa pencadangan cloud |
+
+---
+
+## Apa yang Baru & Unggulan di Build Ini
+
+- **Tampilan Material 3 Expressive**: Antarmuka **Beranda**, **Koleksi**, **Pencarian**, dan **Pengaturan** kini tampil lebih rapi dengan kartu tonal bertingkat, sudut membulat modern, serta warna *Status Bar*, *Top App Bar*, dan *Navigation Bar* yang seragam dengan nuansa khas Warm Amber.
+- **Mode Perangkat Ringan (*Low Device Feature*)**: Opsi baru di **Pengaturan → Antarmuka** untuk memangkas beberapa animasi, bayangan, dan efek blur agar navigasi *swipe* tetap mulus di perangkat berspesifikasi ringan tanpa mengurangi kualitas suara atau fitur.
+- **Pemutaran Bluetooth Lebih Stabil**: Mengatasi masalah lagu yang tiba-tiba mempercepat sendiri atau terputus sesaat saat diputar melalui perangkat Bluetooth.
+- **Beranda & Playlist Lebih Hidup**:
+  - **Sering Diputar** hadir dalam format *Quick Picks* geser horizontal lengkap dengan tombol **Putar semua**.
+  - **Playlist** kini menampilkan kolase sampul 2×2, tombol **Quick Play**, **Koleksi Pintar** (*Lagu Favorit* & *Baru Ditambahkan*), ubah nama playlist, serta pilih banyak lagu sekaligus dari dalam detail playlist.
+- **Navigasi & Gestur Lebih Nyaman**: Perbaikan gestur geser pada *MiniPlayer*, daftar lagu (geser untuk favorit/antrean), dan halaman lirik agar tidak saling bentrok saat menggulir.
+
+---
 
 ## Fitur Utama
 
-### 🎶 Pemutaran Musik Lokal
-- Memindai perpustakaan musik dari **MediaStore** secara otomatis
-- **Media3 ExoPlayer** dengan **MediaSessionService** (foreground service)
-- Dukungan format: MP3, FLAC, WAV, M4A, AAC, OGG, Opus, ALAC, WMA, DSF, DFF
-- Kontrol lengkap: mainkan, jeda, skip next/previous, shuffle, repeat, volume, kecepatan pemutaran, seek
-- Playlist queue dengan drag-and-drop reorder
+### Pemutaran Musik Lokal
+- Memindai file musik dari penyimpanan perangkat secara otomatis, atau memilih folder musik khusus.
+- Mendukung beragam format audio: **MP3, FLAC, WAV, M4A, AAC, OGG, Opus, ALAC, WMA, DSF, DFF** (termasuk kualitas Lossless & Hi-Res).
+- Kontrol lengkap: putar/jeda, lanjut/sebelumnya, acak (*shuffle*), ulang (*repeat*), kecepatan pemutaran, *gapless playback*, normalisasi volume (*ReplayGain*), serta antrean lagu yang bisa diatur ulang.
 
-### 🎛️ DSP Engine Native (C++)
-- Mesin DSP berperforma tinggi **32-bit Float Processing** via C++ (`hoshi_dsp`)
-- **PEQ 10-Band** (Parametric Equalizer) dengan profil tersimpan
-- **Crossfeed**, **Limiter**, **Bass Boost**
-- **Spatial Audio** 3 mode: Standar (Binaural), Lebar (Stage), Studio (Close)
-- **Ambience** (tambahan ruang suara)
-- **ReplayGain** (pembacaan tag track/album gain & peak)
-- **Preamp** (penyesuaian gain input dB)
-- **Boutique Bypass** — bypass paksa efek OEM (SKTune/Dolby) dengan routing prioritas tinggi
-- Catatan: shim matematika harness menggunakan double precision. Valid untuk regresi perilaku dan perbandingan output harness, bukan klaim bit-identical terhadap floating-point/device implementation.
+### Mesin Audio & Equalizer
+- **12 Preset Audio Siap Pakai** (*Bass Boost*, *Crystal Air*, *Bright*, *Vocal Clarity*, *V-Shaped*, dll.) yang karakternya terasa jelas.
+- **Parametric Equalizer 16-Band (AutoEq)** dengan profil kustom yang bisa disimpan per perangkat/rute audio.
+- **Spatial Audio 3 Mode** (*Standar*, *Lebar/Stage*, *Studio/Close*), **Ambience**, **Bass Boost**, **Preamp**, dan **Limiter**.
+- **Boutique Bypass** untuk melewati efek bawaan sistem ponsel agar suara lebih murni.
+- **Mode Berkendara (*Car Mode*)** dengan kontrol audio yang ringkas dan fokus.
 
-### 📝 Lirik & Romanisasi
-- **Parser LRC** (versi 3) dengan validasi cache invalidation
-- **Dukungan SYLT** (synchronized lyrics binary, standar ID3v2)
-- **Romanisasi** multi-bahasa: Mandarin (Han-Latin + Pinyin), Jepang (Kuromoji), Korea, Inggris
-- **Furigana per-token** untuk lirik Jepang (karaoke akurat tanpa ICU)
-- **Terjemahan bilingual** (lirik asli + terjemahan)
-- **Zero-Blank Fix** — algoritma penanganan morfem Kanji terpecah untuk mencegah baris kosong
+### Lirik Cerdas, Karaoke & Terjemahan
+- Mendukung file lirik `.lrc` (sinkron per baris & per kata/karaoke) serta lirik tertanam di dalam file lagu.
+- **Romanisasi Otomatis** untuk lagu berbahasa Jepang (beserta tampilan *Furigana*), Mandarin, Korea, dan lainnya.
+- **Terjemahan Bilingual** (lirik asli + terjemahan) dengan ketuk dua kali pada lirik untuk berganti tampilan dengan cepat.
+- **Workbench Editor** untuk mengoreksi lirik dan terjemahan secara langsung.
 
-### ✍️ Translation Workbench (Koreksi Lirik)
-- Editor profesional untuk mengoreksi lirik dan terjemahan
-- Pisahkan antara koleksi (kiri) dan editor grid (kanan)
-- Transisi animasi slide-and-fade
+### Koleksi & Playlist
+- **Koleksi Pintar**: Akses instan ke *Lagu Favorit* dan *Baru Ditambahkan*.
+- **Kelola Playlist**: Buat, ubah nama, hapus, tambahkan banyak lagu sekaligus, simpan antrean, serta **Impor/Ekspor file `.m3u` / `.m3u8`**.
+- **Manajemen Pustaka**: Pencarian cepat, filter lagu pendek, sembunyikan folder tertentu, dan informasi detail format audio.
 
-### 📂 Playlist
-- **Impor/ekspor M3U/M3U8** via Storage Access Framework (SAF)
-- Playlist lokal (m3u8), Saved Queue, serta statistik pemutaran (play count, last played)
-- Folder musik kustom (pilih folder via SAF dengan persistable permission)
+### Privasi Penuh
+- Aplikasi **tidak memiliki izin akses internet** sama sekali—lagu dan riwayat putar Anda tidak pernah dikirim ke mana pun.
+- Seluruh data tersimpan lokal dan tidak dicadangkan ke cloud.
 
-### 🔍 Manajemen Library
-- Pencarian berdasarkan query teks
-- Tandai favorit & sembunyikan folder tertentu
-- Filter lagu pendek (short track filter)
-- Info detail: audio format, metadata, embedded artwork
+---
 
-### 🔵 Bluetooth & Audio Routing
-- Deteksi perangkat Bluetooth (nama & codec detection)
-- **Bluetooth Clarity Monitor** — pemantauan routing clarity
-- **Wired Routing Manager** — manajemen output audio wired
-- **Boutique Bypass** dengan forced sample rate matching (min 48kHz untuk format non-FLAC)
+## Cara Menggunakan
 
-### ⚙️ Pengaturan
-- **Tema**: Dynamic Color, Dark/Light/System, tema kustom
-- **DSP Presets**: Simpan, hapus, dan atur profil PEQ custom
-- **Spatial Audio Presets**: Pilih dari 3 mode
-- **Romanisasi** & **Mode Terjemahan**: Aktif/nonaktifkan per lagu
-- **Gapless playback**, **Normalisasi audio**, **Playback speed**
-- **Priority lyric source**: Atur prioritas sumber lirik
-- **Landscape dual-pane** mode (tablet)
+| Tab | Fungsi |
+|---|---|
+| **Beranda** | Ringkasan lagu terbaru, *Quick Picks* lagu yang sering diputar, dan kartu playlist Anda |
+| **Koleksi** | Daftar seluruh lagu, album, artis, folder, dan pengelolaan playlist |
+| **Pengaturan** | Tema (*Warm Amber* / *Material You*), **Low Device Feature**, Equalizer/DSP, lirik, dan audio Bluetooth |
+| **Koreksi** | Editor lirik dan terjemahan (*Translation Workbench*) |
 
-### 🔒 Privasi Total
-- **Tanpa izin jaringan**: `INTERNET` dan `ACCESS_NETWORK_STATE` **tidak ada** di manifest
-- `android:allowBackup="false"` — data tidak di-backup ke cloud
-- **Offline total**: semua data tersimpan lokal (Room DB, DataStore, file)
-- `backup_rules.xml` dan `data_extraction_rules.xml` dibersihkan mencegah backup data sensitif
+> **Tips:** Jika menggunakan ponsel dengan spesifikasi ringan atau ingin transisi yang terasa lebih instan, aktifkan **Low Device Feature** di **Pengaturan → Antarmuka**.
 
-## Struktur Proyek
+---
 
-```
-app/                          # Modul Android utama
-├── src/main/
-│   ├── cpp/                  # DSP Native C++ (hoshi_dsp_core)
-│   ├── java/                 # Kotlin source code
-│   │   ├── playback/         # MediaSessionService, ExoPlayer, DSP bridge, routing
-│   │   ├── data/             # Repository, LRC parser, Room DB, lyrics, metadata
-│   │   ├── ui/               # Compose UI, navigation, settings, player, themes
-│   │   └── util/             # Romanizer, formatters, helpers
-│   └── res/                  # Resources, themes, icons
-shared/                       # Modul KMP Compose Multiplatform
-├── src/commonMain/           # Expect declarations (AudioPlayer, SongRepository, etc.)
-├── src/androidMain/          # Android actual implementations
-└── build.gradle.kts          # Android + Compose Multiplatform targets
-gradle/                       # Gradle wrapper & version catalog
-```
+## Build dari Kode Sumber (Opsional)
 
-### Alur Data
-
-```text
-MediaStore ──> MusicRepository ──> LibraryViewModel ──> Compose Library
-                                        │
-DataStore <── UserPreferences <────────┤
-                                        │
-M3U / LRC / ReplayGain <───────────────┘
-
-Compose Player ──> PlaybackViewModel ──> MediaController
-                                           │
-                                           v
-                                MusicPlaybackService
-                                           │
-                                      ExoPlayer
-                                           │
-                                HoshiDspProcessor (C++ JNI)
-```
-
-### Navigasi
-
-| Tab | Label | Fungsi |
-|---|---|---|
-| 🏠 Home | Beranda | Perpustakaan musik, lirik, mini player |
-| 📚 Library | Koleksi | Daftar lagu, playlist, filter, pencarian |
-| ⚙️ Settings | Atur | DSP, tema, privacy, audio routing |
-| ✍️ Workbench | Koreksi | Translation Workbench editor lirik |
-
-## Cara Compile
-
-1. Instal **Android Studio** versi stabil terbaru.
-2. Pastikan **NDK 26.1.10909125** tersedia (SDK Manager → SDK Tools).
-3. Sync Gradle.
-4. Build APK Debug:
+Untuk membangun APK sendiri di komputer:
+1. Buka proyek di **Android Studio** versi stabil terbaru (dengan Android NDK `26.1.10909125` terpasang).
+2. Jalankan perintah berikut di terminal proyek:
    ```bash
    ./gradlew :app:assembleDebug
    ```
-5. Jalankan Unit Test:
+3. Untuk menjalankan pengujian unit:
    ```bash
    ./gradlew :app:testDebugUnitTest
    ```
 
 ## Lisensi
 
-MIT License — lihat [LICENSE](LICENSE)
+MIT License — lihat [LICENSE](LICENSE).

@@ -21,18 +21,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @Immutable
-private data class LibraryCore(
-    val songs: List<Song>,
+private data class LibraryStatus(
     val query: String,
     val isLoading: Boolean,
     val scanResult: LibraryScanResult?,
     val errorMessage: String?,
+    val notice: String?,
 )
 
 private data class PersistedLibrary(
@@ -62,9 +63,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    private val core = combine(songs, query, isLoading, scanResult, errorMessage) {
-            allSongs, activeQuery, loading, scan, error ->
-        LibraryCore(allSongs, activeQuery, loading, scan, error)
+    private val status = combine(query, isLoading, scanResult, errorMessage, notice) {
+            activeQuery, loading, scan, error, activeNotice ->
+        LibraryStatus(activeQuery, loading, scan, error, activeNotice)
     }
 
     private val persisted = combine(
@@ -122,24 +123,30 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }.flowOn(Dispatchers.Default)
 
-    val uiState = combine(core, persisted, playStats, derivedCatalog, notice) { active, saved, statsMap, catalog, activeNotice ->
-        var visibleSongs = active.songs.filterNot { it.folder in saved.hiddenFolders }
+    private data class DerivedLibraryContent(
+        val songs: List<Song>,
+        val visibleSongs: List<Song>,
+        val hasHiddenByFilter: Boolean,
+        val saved: PersistedLibrary,
+        val statsMap: Map<String, PlayStat>,
+        val catalog: DerivedLibraryLists,
+        val recentlyPlayed: List<Song>,
+        val frequentlyPlayed: List<Song>,
+        val folderGroups: List<MusicGroup>,
+        val favoriteSongs: List<Song>,
+    )
+
+    // PERF: semua derivasi yang tidak bergantung pada query pencarian atau notice
+    // diproses di hulu agar ketikan search / toast notice tidak menghitung ulang grup/favorit/riwayat.
+    private val derivedLibrary = combine(songs, persisted, playStats, derivedCatalog) {
+            allSongs, saved, statsMap, catalog ->
+        var visibleSongs = allSongs.filterNot { it.folder in saved.hiddenFolders }
 
         val totalBeforeFilter = visibleSongs.size
         if (saved.filterShortTracks) {
             visibleSongs = visibleSongs.filter { it.durationMs >= 30_000L }
         }
         val hasHiddenByFilter = totalBeforeFilter > visibleSongs.size
-
-        val normalizedQuery = active.query.trim()
-        val filtered = if (normalizedQuery.isBlank()) visibleSongs else visibleSongs.filter { song ->
-            song.title.contains(normalizedQuery, ignoreCase = true) ||
-                song.artist.contains(normalizedQuery, ignoreCase = true) ||
-                song.albumArtist.contains(normalizedQuery, ignoreCase = true) ||
-                song.album.contains(normalizedQuery, ignoreCase = true) ||
-                song.genre.contains(normalizedQuery, ignoreCase = true) ||
-                song.folder.contains(normalizedQuery, ignoreCase = true)
-        }
 
         val recentlyPlayed = statsMap.entries
             .filter { it.value.lastPlayedAtMs > 0 }
@@ -154,43 +161,68 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             .mapNotNull { catalog.songsById[it.key] }
 
         val folderGroups = MusicGrouping.folderGroups(
-            if (saved.hiddenFolders.isEmpty()) active.songs
-            else active.songs.filter { it.folder !in saved.hiddenFolders }
+            if (saved.hiddenFolders.isEmpty()) allSongs
+            else allSongs.filter { it.folder !in saved.hiddenFolders }
         )
 
         val favoriteSongs = if (saved.favoriteIds.isEmpty()) {
             emptyList()
         } else {
-            active.songs.filter { it.stableId in saved.favoriteIds }
+            allSongs.filter { it.stableId in saved.favoriteIds }
+        }
+
+        DerivedLibraryContent(
+            songs = allSongs,
+            visibleSongs = visibleSongs,
+            hasHiddenByFilter = hasHiddenByFilter,
+            saved = saved,
+            statsMap = statsMap,
+            catalog = catalog,
+            recentlyPlayed = recentlyPlayed,
+            frequentlyPlayed = frequentlyPlayed,
+            folderGroups = folderGroups,
+            favoriteSongs = favoriteSongs,
+        )
+    }.flowOn(Dispatchers.Default)
+
+    val uiState = combine(derivedLibrary, status) { content, activeStatus ->
+        val normalizedQuery = activeStatus.query.trim()
+        val filtered = if (normalizedQuery.isBlank()) content.visibleSongs else content.visibleSongs.filter { song ->
+            song.title.contains(normalizedQuery, ignoreCase = true) ||
+                song.artist.contains(normalizedQuery, ignoreCase = true) ||
+                song.albumArtist.contains(normalizedQuery, ignoreCase = true) ||
+                song.album.contains(normalizedQuery, ignoreCase = true) ||
+                song.genre.contains(normalizedQuery, ignoreCase = true) ||
+                song.folder.contains(normalizedQuery, ignoreCase = true)
         }
 
         LibraryUiState(
-            songs = active.songs,
+            songs = content.songs,
             filteredSongs = filtered,
-            favoriteIds = saved.favoriteIds,
-            hiddenFolders = saved.hiddenFolders,
-            playlists = saved.playlists,
-            savedQueues = saved.savedQueues,
-            playStats = statsMap,
-            songsById = catalog.songsById,
-            recentlyPlayed = recentlyPlayed,
-            frequentlyPlayed = frequentlyPlayed,
-            carouselSongs = catalog.carouselSongs,
-            recentlyAdded = catalog.recentlyAdded,
-            albumGroups = catalog.albumGroups,
-            artistGroups = catalog.artistGroups,
-            genreGroups = catalog.genreGroups,
-            folderGroups = folderGroups,
-            favoriteSongs = favoriteSongs,
-            totalListeningTimeMs = saved.totalListeningTimeMs,
-            filterShortTracks = saved.filterShortTracks,
-            selectedMusicFolder = saved.musicFolderUri,
-            query = active.query,
-            isLoading = active.isLoading,
-            scanResult = active.scanResult,
-            hasSongsHiddenByFilter = hasHiddenByFilter,
-            errorMessage = active.errorMessage,
-            notice = activeNotice,
+            favoriteIds = content.saved.favoriteIds,
+            hiddenFolders = content.saved.hiddenFolders,
+            playlists = content.saved.playlists,
+            savedQueues = content.saved.savedQueues,
+            playStats = content.statsMap,
+            songsById = content.catalog.songsById,
+            recentlyPlayed = content.recentlyPlayed,
+            frequentlyPlayed = content.frequentlyPlayed,
+            carouselSongs = content.catalog.carouselSongs,
+            recentlyAdded = content.catalog.recentlyAdded,
+            albumGroups = content.catalog.albumGroups,
+            artistGroups = content.catalog.artistGroups,
+            genreGroups = content.catalog.genreGroups,
+            folderGroups = content.folderGroups,
+            favoriteSongs = content.favoriteSongs,
+            totalListeningTimeMs = content.saved.totalListeningTimeMs,
+            filterShortTracks = content.saved.filterShortTracks,
+            selectedMusicFolder = content.saved.musicFolderUri,
+            query = activeStatus.query,
+            isLoading = activeStatus.isLoading,
+            scanResult = activeStatus.scanResult,
+            hasSongsHiddenByFilter = content.hasHiddenByFilter,
+            errorMessage = activeStatus.errorMessage,
+            notice = activeStatus.notice,
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -236,8 +268,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     fun toggleHiddenFolder(folder: String) {
         viewModelScope.launch {
+            val wasHidden = folder in preferences.hiddenFolders.first()
             preferences.toggleHiddenFolder(folder)
-            notice.value = if (folder in uiState.value.hiddenFolders) {
+            notice.value = if (wasHidden) {
                 "Folder ditampilkan kembali."
             } else {
                 "Folder disembunyikan dari koleksi."
@@ -263,6 +296,22 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         viewModelScope.launch {
             preferences.addSongToPlaylist(playlistId, songId)
             notice.value = "Lagu ditambahkan ke playlist."
+        }
+    }
+
+    fun addSongsToPlaylist(playlistId: String, songIds: List<String>) {
+        if (songIds.isEmpty()) return
+        viewModelScope.launch {
+            preferences.addSongsToPlaylist(playlistId, songIds)
+            notice.value = "${songIds.size} lagu ditambahkan ke playlist."
+        }
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String) {
+        if (newName.isBlank()) return
+        viewModelScope.launch {
+            preferences.renamePlaylist(playlistId, newName)
+            notice.value = "Nama playlist diperbarui."
         }
     }
 

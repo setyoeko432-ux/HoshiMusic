@@ -134,10 +134,6 @@ public:
     void setSpatialAudioMode(int mode);
     void setCrossfeedPreset(int preset);
 
-    // PEQ cascade koreksi headphone (impor AutoEq): maksimal 16 band.
-    // type: 0=PEAKING, 1=LOW_SHELF, 2=HIGH_SHELF
-    void setPeqBand(int slot, int type, float fc, float gain, float q);
-    void setPeqCount(int n);
 
     // [V35]: Sample-accurate Snapshot System
     static constexpr int PEQ_SLOTS = 16;
@@ -167,6 +163,7 @@ private:
     void updatePresetShelves(float pBass, float pAir);
     void updateAdaptiveCoefficients(float dt);
     void updatePeqCoefficients(float dt, const PeqSnapshot& snapshot);
+    float computeTargetPreampLinear(const PeqSnapshot& snap) const;
 
     void processFrame(
         float& l, float& r,
@@ -179,7 +176,7 @@ private:
         float pTransient,
         float pWidth, float pDeEsser, float pCrossfeed, float pAgc,
         float pLimiter, float pLoudness, float pPunch, float pBody, float pSat,
-        float limiterCeiling, float baseFeed, float& currentVocalAccum
+        float limiterCeiling, float& currentVocalAccum
     );
 
     DspTelemetryData telemetryData;
@@ -250,10 +247,9 @@ private:
 
     TptSvf exciterHpfL, exciterHpfR;
     TptSvf exciterLpfL, exciterLpfR;  // Anti-aliasing LPF @13.5 kHz for exciter
-    TptSvf crossfeedLpfL, crossfeedLpfR;
     TptSvf spatialHrtfLpfL, spatialHrtfLpfR;
     TptSvf spatialPinnaNotchL, spatialPinnaNotchR;
-    static constexpr int SPATIAL_ITD_BUF_SIZE = 64;
+    static constexpr int SPATIAL_ITD_BUF_SIZE = 512;
     float spatialItdBufL[SPATIAL_ITD_BUF_SIZE] = {0.0f};
     float spatialItdBufR[SPATIAL_ITD_BUF_SIZE] = {0.0f};
     int spatialItdIdx = 0;
@@ -267,14 +263,10 @@ private:
     // Koreksi headphone: cascade PEQ (maks 16 band), parameter disimpan di atomics
     TptSvf peqL[PEQ_SLOTS];
     TptSvf peqR[PEQ_SLOTS];
+    int curPeqType[PEQ_SLOTS];
     float curPeqFc[PEQ_SLOTS];
     float curPeqGain[PEQ_SLOTS];
     float curPeqQ[PEQ_SLOTS];
-    std::atomic<int> peqCount{0};
-    std::atomic<int> peqType[PEQ_SLOTS];
-    std::atomic<float> peqFc[PEQ_SLOTS];
-    std::atomic<float> peqGain[PEQ_SLOTS];
-    std::atomic<float> peqQ[PEQ_SLOTS];
 
     // K-Weighting detector (BS.1770-inspired) — agar AGC "mendengar" seperti telinga
     TptSvf kShelfL, kShelfR, kHpfL, kHpfR;
@@ -293,8 +285,6 @@ private:
     float transFastM = 0.0f, transSlowM = 0.0f, transFastS = 0.0f, transSlowS = 0.0f;
     float dcOffsetL = 0.0f, dcOffsetR = 0.0f;
     float deEsserEnv = 0.0f, envelope = 0.0f, currentGain = 1.0f;
-    int sampleCounter = 0;
-    uint32_t ditherSeed = 0x1337BEEF;
     float tpPrevL = 0.0f, tpPrevR = 0.0f; // sampel sebelumnya utk estimator intersample
 
     float curMudCutDb = -1.5f, curLowMidGapCutDb = -1.2f, curFormantBoostDb = 1.0f, curVocalBoostDb = 1.8f;
@@ -309,13 +299,10 @@ private:
     std::atomic<uint64_t> frameCounter{0};
 
     // Optimization flags & timing (Priority 2)
-    int samplesSinceLastUpdate = 0;
     std::atomic<bool> staticDirty{true};
     std::atomic<bool> peqDirty{true};
     std::atomic<bool> xfeedDirty{true};
     std::atomic<bool> btClarityDirty{true};
-    std::atomic<bool> ambienceDirty{true};
-    std::atomic<bool> preampDirty{true};
     int lastSampleRate = 0;
 
     // [F-06] Nilai preset terakhir yang dipakai menghitung koefisien shelf.
@@ -332,5 +319,13 @@ private:
     // benar dan shelf tidak pernah dihitung ulang saat sample rate berubah --
     // padahal g = tan(PI*fc/fs) * sqrt(a) bergantung pada fs.
     float lastPresetFs = 0;
+
+    // [TRACE] Buffered debug telemetry values published under telemetrySeq
+    float dbgWetAtCrossfade = -1.0f;
+    float dbgLAtEntry = 0.0f;
+    float dbgLAtDetector = 0.0f;
+    float dbgShelfM0 = 0.0f;
+    float dbgShelfM1 = 0.0f;
+    float dbgShelfG = 0.0f;
 };
 }

@@ -31,6 +31,8 @@ fun SongMetadataBadges(
             text = yearAdded,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
             color = Color.White.copy(alpha = 0.50f)
         )
 
@@ -50,7 +52,7 @@ fun SongMetadataBadges(
                     },
                     fontSize = if (quality == QualityResolver.AudioQuality.HQ) 10.sp else 7.5.sp,
                     fontWeight = FontWeight.Black,
-                    lineHeight = 8.5.sp,
+                    lineHeight = if (quality == QualityResolver.AudioQuality.HQ) 12.sp else 9.sp,
                     color = Color.White.copy(alpha = 0.90f),
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                 )

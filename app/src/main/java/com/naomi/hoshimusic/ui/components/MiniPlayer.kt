@@ -2,6 +2,7 @@
 
 package com.naomi.hoshimusic.ui.components
 
+import android.os.Build
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -21,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -42,13 +46,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import android.os.Build
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import com.naomi.hoshimusic.ui.Artwork
+import com.naomi.hoshimusic.ui.LocalLowDeviceMode
 import com.naomi.hoshimusic.ui.PlaybackViewModel
-import com.naomi.hoshimusic.ui.rememberSmoothPosition
 import com.naomi.hoshimusic.ui.motion.AppMotion
+import com.naomi.hoshimusic.ui.rememberIsLowSpec
+import com.naomi.hoshimusic.ui.rememberSmoothPosition
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
@@ -69,10 +72,10 @@ internal fun FastBlurMiniPlayer(
     val mini by viewModel.miniPlayerState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val swipeThreshold = with(density) { 64.dp.toPx() }
-    val openThreshold = with(density) { 54.dp.toPx() }
+    val swipeThreshold = remember(density) { with(density) { 64.dp.toPx() } }
+    val openThreshold = remember(density) { with(density) { 54.dp.toPx() } }
 
-    var dragX by remember(mini.mediaId) { mutableFloatStateOf(0f) }
+    var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 
     val animatedX by animateFloatAsState(targetValue = dragX, spring(dampingRatio = 0.78f, stiffness = 450f), label = "x")
@@ -86,11 +89,19 @@ internal fun FastBlurMiniPlayer(
         label = "miniPlayerHeight"
     )
 
+    val isNarrowScreen = LocalConfiguration.current.screenWidthDp < 360
     val artworkSize by animateDpAsState(
-        targetValue = if (isExpanded) 72.dp else 46.dp,
+        targetValue = when {
+            isExpanded && isNarrowScreen -> 56.dp
+            isExpanded -> 72.dp
+            else -> 46.dp
+        },
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
         label = "artworkSize"
     )
+
+    val isLowSpec = rememberIsLowSpec()
+    val isLowDevice = LocalLowDeviceMode.current || isLowSpec
 
     val containerSharedBoundsModifier = with(sharedTransitionScope) {
         Modifier.sharedBounds(
@@ -98,19 +109,28 @@ internal fun FastBlurMiniPlayer(
             animatedVisibilityScope = animatedVisibilityScope,
             boundsTransform = AppMotion.PlayerBoundsTransform,
             zIndexInOverlay = 1f
-        ).graphicsLayer {
-            compositingStrategy = CompositingStrategy.ModulateAlpha
+        ).let { mod ->
+            if (!isLowDevice) {
+                mod.graphicsLayer {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+            } else {
+                mod
+            }
         }
     }
 
     Surface(
         shape = RoundedCornerShape(if (isExpanded) 24.dp else 18.dp),
         color = Color.Black,
-        shadowElevation = 10.dp,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        shadowElevation = if (isLowDevice) 0.dp else 10.dp,
+        border = BorderStroke(
+            width = if (isLowDevice) 0.5.dp else 1.dp,
+            color = Color.White.copy(alpha = if (isLowDevice) 0.14f else 0.08f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(animatedHeight)
+            .heightIn(min = animatedHeight)
             .then(containerSharedBoundsModifier)
             .graphicsLayer {
                 val currentX = animatedX
@@ -124,32 +144,78 @@ internal fun FastBlurMiniPlayer(
 
                 alpha = (1f - (abs(currentX) / (swipeThreshold * 1.8f))).coerceIn(0.5f, 1f)
             }
-            .pointerInput(mini.mediaId) {
-                detectDragGestures(
-                    onDragStart = { dragX = 0f; dragY = 0f },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        if (dragAmount.y < 0f || dragY < 0f) {
-                            // Vertical lock (Swipe up to open)
-                            dragY = (dragY + dragAmount.y).coerceAtMost(0f)
-                        } else {
-                            // Horizontal lock (Dismiss ONLY)
-                            dragX += dragAmount.x
+            .let { mod ->
+                val currentOnOpenPlayer by rememberUpdatedState(onOpenPlayer)
+                val currentOnDismiss by rememberUpdatedState(onDismiss)
+                val currentHaptic by rememberUpdatedState(haptic)
+                val currentOpenThreshold by rememberUpdatedState(openThreshold)
+                val dismissThreshold = remember(density) { with(density) { 48.dp.toPx() } }
+                val currentDismissThreshold by rememberUpdatedState(dismissThreshold)
+                mod.pointerInput(Unit) {
+                    var lockedAxis = 0 // 0 = none, 1 = horizontal, 2 = vertical up, 3 = downward ignored
+                    var accumX = 0f
+                    var accumY = 0f
+                    detectDragGestures(
+                        onDragStart = {
+                            lockedAxis = 0
+                            accumX = 0f
+                            accumY = 0f
+                            dragX = 0f
+                            dragY = 0f
+                        },
+                        onDrag = { change, dragAmount ->
+                            when (lockedAxis) {
+                                0 -> {
+                                    accumX += dragAmount.x
+                                    accumY += dragAmount.y
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    if (abs(accumX) > touchSlop || abs(accumY) > touchSlop) {
+                                        if (abs(accumX) >= abs(accumY)) {
+                                            lockedAxis = 1
+                                            dragX = accumX
+                                            change.consume()
+                                        } else if (accumY < 0f) {
+                                            lockedAxis = 2
+                                            dragY = accumY.coerceAtMost(0f)
+                                            change.consume()
+                                        } else {
+                                            lockedAxis = 3
+                                        }
+                                    }
+                                }
+                                1 -> {
+                                    change.consume()
+                                    dragX += dragAmount.x
+                                }
+                                2 -> {
+                                    change.consume()
+                                    dragY = (dragY + dragAmount.y).coerceAtMost(0f)
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            lockedAxis = 0
+                            accumX = 0f
+                            accumY = 0f
+                            dragX = 0f
+                            dragY = 0f
+                        },
+                        onDragEnd = {
+                            if (lockedAxis == 2 && dragY < -currentOpenThreshold) {
+                                currentHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentOnOpenPlayer()
+                            } else if (lockedAxis == 1 && abs(dragX) > currentDismissThreshold) {
+                                currentHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentOnDismiss()
+                            }
+                            lockedAxis = 0
+                            accumX = 0f
+                            accumY = 0f
+                            dragX = 0f
+                            dragY = 0f
                         }
-                    },
-                    onDragCancel = { dragX = 0f; dragY = 0f },
-                    onDragEnd = {
-                        val dismissThreshold = 48.dp.toPx()
-                        if (dragY < -openThreshold) { 
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onOpenPlayer() 
-                        } else if (abs(dragX) > dismissThreshold) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onDismiss()
-                        }
-                        dragX = 0f; dragY = 0f
-                    }
-                )
+                    )
+                }
             }
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -161,28 +227,19 @@ internal fun FastBlurMiniPlayer(
                 }
             )
     ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxWidth().heightIn(min = animatedHeight)) {
         val scrimBrush = remember {
             Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.85f)))
         }
 
         val context = LocalContext.current
-        
-        // Phase 4: Hardware blur hardware-compatibility check
-        val isLowSpec = remember(context) {
-            val activityManager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            val memoryInfo = android.app.ActivityManager.MemoryInfo()
-            activityManager.getMemoryInfo(memoryInfo)
-            memoryInfo.totalMem < 4 * 1024 * 1024 * 1024L // < 4GB
-        }
-        
         val supportsRenderBlur = Build.VERSION.SDK_INT >= 31 && !isLowSpec
         val blurSourcePx = if (supportsRenderBlur) 128 else 24
 
         // API 31+ : sumber tajam, blur nyata via RenderEffect. Resep sama dengan
         //           NowPlayingScreen, hanya radiusnya lebih kecil.
-        // API 26-30: Modifier.blur adalah no-op, jadi blur diambil dari upscaling 24x24.
-        val backgroundRequest = remember(mini.artworkUri, blurSourcePx) {
+        // API 26-30 / low-spec: Modifier.blur dilewati, blur diambil dari upscaling 24x24.
+        val backgroundRequest = remember(context, mini.artworkUri, blurSourcePx) {
             ImageRequest.Builder(context)
                 .data(mini.artworkUri)
                 .size(blurSourcePx)
@@ -197,7 +254,7 @@ internal fun FastBlurMiniPlayer(
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .then(
                     if (supportsRenderBlur)
                         Modifier.blur(24.dp, BlurredEdgeTreatment.Unbounded)
@@ -212,7 +269,10 @@ internal fun FastBlurMiniPlayer(
         )
 
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = animatedHeight)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val artworkModifier = with(sharedTransitionScope) {
@@ -239,7 +299,6 @@ internal fun FastBlurMiniPlayer(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
                         .padding(vertical = 10.dp),
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -282,9 +341,13 @@ internal fun FastBlurMiniPlayer(
                             IconButton(onClick = onSkipNext, modifier = Modifier.size(24.dp)) {
                                 Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(20.dp))
                             }
-                            
-                            Spacer(Modifier.width(12.dp))
-                            CompactMiniSlider(viewModel = viewModel, onSeek = onSeek)
+
+                            Spacer(Modifier.width(8.dp))
+                            CompactMiniSlider(
+                                viewModel = viewModel,
+                                onSeek = onSeek,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -303,7 +366,8 @@ internal fun FastBlurMiniPlayer(
 @Composable
 internal fun CompactMiniSlider(
     viewModel: PlaybackViewModel,
-    onSeek: (Long) -> Unit
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val durationFlow = remember(viewModel) { viewModel.uiState.map { it.durationMs }.distinctUntilChanged() }
     val durationMs by durationFlow.collectAsStateWithLifecycle(0L)
@@ -312,20 +376,25 @@ internal fun CompactMiniSlider(
     val isPlaying by isPlayingFlow.collectAsStateWithLifecycle(false)
     val speedFlow = remember(viewModel) { viewModel.uiState.map { it.playbackSpeed }.distinctUntilChanged() }
     val speed by speedFlow.collectAsStateWithLifecycle(1f)
-    
+
     val smoothPositionState = rememberSmoothPosition(rawPositionState, isPlaying, speed)
-    
+    val throttledPositionMs by remember(smoothPositionState) {
+        derivedStateOf { (smoothPositionState.value / 200L) * 200L }
+    }
+
     var draggedPosition by remember { mutableFloatStateOf(-1f) }
-    val visiblePosition = if (draggedPosition >= 0f) draggedPosition.toLong() else smoothPositionState.value
+    val visiblePosition = if (draggedPosition >= 0f) draggedPosition.toLong() else throttledPositionMs
+    val safeDuration = durationMs.coerceAtLeast(1L).toFloat()
 
     Slider(
-        value = visiblePosition.toFloat().coerceIn(0f, durationMs.coerceAtLeast(1L).toFloat()),
+        value = visiblePosition.toFloat().coerceIn(0f, safeDuration),
+        modifier = modifier,
         onValueChange = { draggedPosition = it },
         onValueChangeFinished = {
             if (draggedPosition >= 0f) onSeek(draggedPosition.toLong())
             draggedPosition = -1f
         },
-        valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+        valueRange = 0f..safeDuration,
         colors = SliderDefaults.colors(
             thumbColor = Color.White,
             activeTrackColor = Color.White,

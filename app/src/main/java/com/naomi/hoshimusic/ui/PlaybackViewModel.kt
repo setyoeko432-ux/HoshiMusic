@@ -16,7 +16,7 @@ import coil.imageLoader
 import com.google.common.util.concurrent.ListenableFuture
 import com.naomi.hoshimusic.data.*
 import com.naomi.hoshimusic.data.lrc.*
-import com.naomi.hoshimusic.data.metadata.InstrumentalTransitionDetector
+import com.naomi.hoshimusic.ui.player.isStaticLyrics
 import com.naomi.hoshimusic.util.HoshiRomanizer
 import com.naomi.hoshimusic.playback.*
 import com.naomi.hoshimusic.playback.dsp.*
@@ -36,8 +36,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 import com.naomi.hoshimusic.util.DiagLog
 
@@ -63,8 +65,6 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     
     private val mutableUiState = MutableStateFlow(PlaybackUiState())
     val uiState = mutableUiState.asStateFlow()
-
-    private val instrumentalDetector = InstrumentalTransitionDetector()
 
     // handleAutoSkip() jalan tiap detik, tapi baris vokal pertama/terakhir hanya
     // berubah saat daftar lirik berganti. Tanpa cache, tiap detakan memindai
@@ -175,7 +175,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
                     mutableUiState.update { it.copy(audioRoute = route, outputVolume = masterVolume, volumeGuardActive = true) }
                     applyOutputVolume()
                 } else {
-                    mutableUiState.update { it.copy(audioRoute = route) }
+                    mutableUiState.update { it.copy(audioRoute = route, volumeGuardActive = if (route.isUsb) it.volumeGuardActive else false) }
                 }
                 wasUsbConnected = route.isUsb
                 recallPresetForRoute(mutableUiState.value.routeProfiles)
@@ -183,7 +183,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
         }
     }
 
-    private fun updatePresentationState(pos: Long, isDiscontinuity: Boolean = false) {
+    private fun updatePresentationState(pos: Long) {
         val lyrics = mutableUiState.value.lyrics.lines
         if (lyrics.isEmpty()) {
             _presentationState.value = LyricPresentationState.None
@@ -191,7 +191,12 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
         }
 
         val binaryIdx = lyrics.binarySearch { it.timestampMs.compareTo(pos) }
-        val timeIdx = if (binaryIdx < 0) -(binaryIdx + 2) else binaryIdx
+        var timeIdx = if (binaryIdx < 0) -(binaryIdx + 2) else binaryIdx
+        if (timeIdx >= 0) {
+            while (timeIdx + 1 < lyrics.size && lyrics[timeIdx + 1].timestampMs <= pos) {
+                timeIdx++
+            }
+        }
         
         if (timeIdx < 0) {
             // Check if we are in intro gap
@@ -214,16 +219,16 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
             LyricAnnotationType.SEPARATOR -> {
                 _presentationState.value = LyricPresentationState.Vocal(timeIdx) // Render separator as normal line
             }
-            else -> {
-                val confidence = if (currentLine.tokens.isNotEmpty()) VocalTimingConfidence.HIGH else VocalTimingConfidence.MEDIUM
-                _presentationState.value = instrumentalDetector.update(
-                    playbackPos = pos,
-                    currentLineIndex = timeIdx,
-                    annotation = currentLine.instrumentalAnnotation,
-                    confidence = confidence,
-                    telemetry = vocalTelemetryFlow.value,
-                    isDiscontinuity = isDiscontinuity
+            LyricAnnotationType.EXPLICIT_INSTRUMENTAL -> {
+                val nextLineTimestampMs = lyrics.getOrNull(timeIdx + 1)?.timestampMs ?: (currentLine.timestampMs + 5000L)
+                _presentationState.value = LyricPresentationState.Instrumental(
+                    previousLineIndex = timeIdx,
+                    startMs = currentLine.timestampMs,
+                    nextLineTimestampMs = nextLineTimestampMs
                 )
+            }
+            else -> {
+                _presentationState.value = LyricPresentationState.Vocal(timeIdx)
             }
         }
     }
@@ -239,8 +244,8 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     private fun recallPresetForRoute(map: Map<String, String>) {
         val key = currentRouteKey() ?: return
         if (key == lastRecalledRouteKey) return
-        lastRecalledRouteKey = key
         val mapped = map[key] ?: return
+        lastRecalledRouteKey = key
         if (mapped != mutableUiState.value.dspPresetId) {
             viewModelScope.launch {
                 // [DEFECT 1] Recall rute menulis `dspPresetId` langsung tanpa
@@ -275,7 +280,9 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
             runCatching { future.get() }.onSuccess { connectedController ->
                 controller = connectedController
                 connectedController.addListener(this)
-                masterVolume = if (mutableUiState.value.audioRoute.isUsb) minOf(connectedController.volume, USB_SAFE_VOLUME) else connectedController.volume.coerceIn(0f, 1f)
+                if (mutableUiState.value.audioRoute.isUsb) {
+                    masterVolume = minOf(masterVolume, USB_SAFE_VOLUME)
+                }
                 applyOutputVolume()
                 syncState()
                 connectedController.currentMediaItem?.mediaId?.let { loadCurrentEnhancements(it) }
@@ -401,8 +408,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
                 events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)
         
         if (events.contains(Player.EVENT_POSITION_DISCONTINUITY) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-            instrumentalDetector.reset()
-            updatePresentationState(player.currentPosition, isDiscontinuity = true)
+            updatePresentationState(player.currentPosition)
         }
         
         syncState(refreshQueue = timelineChanged) 
@@ -421,6 +427,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     fun setBoutiqueBypassEnabled(e: Boolean) = prefCoordinator.setBoutiqueBypassEnabled(e)
     fun setLowLatencyAudioEnabled(e: Boolean) = prefCoordinator.setLowLatencyAudioEnabled(e)
     fun setLandscapeDualPaneEnabled(e: Boolean) = prefCoordinator.setLandscapeDualPaneEnabled(e)
+    fun setLowDeviceFeatureEnabled(enabled: Boolean) = prefCoordinator.setLowDeviceFeatureEnabled(enabled)
     fun setDspEnabled(e: Boolean) = prefCoordinator.setDspEnabled(e)
     fun setPeqEnabled(e: Boolean) = prefCoordinator.setPeqEnabled(e)
     fun setDspPreset(id: String) = prefCoordinator.setDspPreset(id) { currentRouteKey() }
@@ -433,7 +440,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     fun savePeqProfile(id: String?, b: List<PeqBand>, p: Float, n: String) = prefCoordinator.savePeqProfile(id, b, p, n)
     fun deletePeqProfile(id: String) = prefCoordinator.deletePeqProfile(id)
     fun clearRouteProfiles() = prefCoordinator.clearRouteProfiles()
-    fun saveCustomDspPreset(t: String, p: List<Float>) = prefCoordinator.saveCustomDspPreset(t, p)
+    fun saveCustomDspPreset(t: String, p: List<Float>) = prefCoordinator.saveCustomDspPreset(t, p) { currentRouteKey() }
     fun deleteCustomDspPreset(id: String) = prefCoordinator.deleteCustomDspPreset(id)
 
     fun saveTranslationOverride(mediaId: String, timestampMs: Long, text: String) {
@@ -484,7 +491,8 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
         val duration = active.duration
         if (duration <= 0) return
 
-        val lyrics = mutableUiState.value.lyrics.lines
+        val lyricsResult = mutableUiState.value.lyrics
+        val lyrics = lyricsResult.lines
         
         // [Issue 11]: Robust Instrumental Handling
         // When lyrics are missing, use a duration-based heuristic skip.
@@ -505,9 +513,11 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
             return
         }
         
+        if (isStaticLyrics(lyricsResult)) return
+
         // [V21]: Senior NDK Hybrid Gate - Confirm vocal silence before skipping
         // [V23]: Lowered threshold to 1.5% to catch soft tails/whispers
-        val telemetry = dspTelemetryFlow.value
+        val telemetry = DspTelemetryBridge.telemetry.value
         val vocalSilenceThreshold = 0.015f 
         val isVocalSilent = telemetry.vocalEnergy < vocalSilenceThreshold
 
@@ -545,7 +555,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
         if (accumulatedDeltaMs > 0) { 
             val toSave = accumulatedDeltaMs
             accumulatedDeltaMs = 0L
-            viewModelScope.launch { preferences.incrementTotalListeningTime(toSave) } 
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { preferences.incrementTotalListeningTime(toSave) }
         }
         enhancementManager.cancelAll()
         routeMonitor.close()

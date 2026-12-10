@@ -34,20 +34,30 @@ internal object MagicSniffer {
     fun detect(file: File): SniffResult? {
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                var buf = ByteArray(PREFIX_LEN)
-                var read = raf.read(buf)
+                val buf = ByteArray(PREFIX_LEN)
+                val read = raf.read(buf)
                 if (read < 12) return null
-                
-                var result = detect(buf, read)
-                
-                // [A7] If ambiguous (ID3 but no frame sync), try larger buffer
-                if (result == null && read >= 10 && String(buf, 0, 3, Charsets.US_ASCII) == "ID3") {
-                    buf = ByteArray(EXTENDED_PREFIX_LEN)
-                    raf.seek(0)
-                    read = raf.read(buf)
-                    result = detect(buf, read)
+
+                // [B3] ID3v2 prefix does NOT prove MP3; seek past (10 + tagSize) and sniff payload.
+                if (buf[0] == MAGIC_ID3[0] && buf[1] == MAGIC_ID3[1] && buf[2] == MAGIC_ID3[2]) {
+                    val s0 = buf[6].toInt() and 0x7F
+                    val s1 = buf[7].toInt() and 0x7F
+                    val s2 = buf[8].toInt() and 0x7F
+                    val s3 = buf[9].toInt() and 0x7F
+                    val tagSize = (s0 shl 21) or (s1 shl 14) or (s2 shl 7) or s3
+                    val payloadOffset = 10L + tagSize.toLong()
+                    if (payloadOffset < raf.length()) {
+                        raf.seek(payloadOffset)
+                        val postBuf = ByteArray(EXTENDED_PREFIX_LEN)
+                        val postRead = raf.read(postBuf)
+                        if (postRead >= 2) {
+                            return detect(postBuf, postRead)
+                        }
+                    }
+                    return null
                 }
-                result
+
+                detect(buf, read)
             }
         } catch (e: Exception) {
             Log.d(TAG, "Sniff failed for ${file.name}: ${e.message}")
@@ -114,15 +124,15 @@ internal object MagicSniffer {
         if (chunk0 == "FRM8") return SniffResult("DFF", "DSD", matchByName("DFF"))
 
         // 7. WMA / ASF
-        if ((b[0].toInt() and 0xFF) == 0x30 && (b[1].toInt() and 0xFF) == 0x26 &&
+        if (length >= 4 &&
+            (b[0].toInt() and 0xFF) == 0x30 && (b[1].toInt() and 0xFF) == 0x26 &&
             (b[2].toInt() and 0xFF) == 0xB2 && (b[3].toInt() and 0xFF) == 0x75) {
             return SniffResult("ASF", "WMA", SupportedFileFormat.WMA)
         }
 
-        // 8. MP3 / AAC ADTS (Check after ID3 if present)
+        // 8. MP3 / AAC ADTS (Check after ID3 if present in buffer)
         var offset = 0
         if (match(0, MAGIC_ID3)) {
-            // [B3] ID3 prefix does NOT prove MP3. Skip and check frame.
             if (length > 10) {
                 val s0 = b[6].toInt() and 0x7F
                 val s1 = b[7].toInt() and 0x7F
@@ -130,12 +140,16 @@ internal object MagicSniffer {
                 val s3 = b[9].toInt() and 0x7F
                 val tagSize = (s0 shl 21) or (s1 shl 14) or (s2 shl 7) or s3
                 offset = 10 + tagSize
+                if (offset < length) {
+                    return detect(b.copyOfRange(offset, length), length - offset)
+                }
             }
+            return null
         }
 
         val syncLimit = length - 2
         for (i in offset..minOf(offset + 4096, syncLimit)) {
-            if (i < 0 || i >= syncLimit) break
+            if (i < 0 || i > syncLimit) break
             val b0 = b[i].toInt() and 0xFF
             val b1 = b[i + 1].toInt() and 0xFF
             
@@ -150,11 +164,6 @@ internal object MagicSniffer {
                     return SniffResult("MP3", "MP3", SupportedFileFormat.MP3)
                 }
             }
-        }
-
-        // Fallback guess if ID3 found but frame sync beyond buffer
-        if (ascii(0, 3) == "ID3") {
-             return SniffResult("MP3", "MP3", SupportedFileFormat.MP3)
         }
 
         return null

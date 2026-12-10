@@ -33,9 +33,10 @@ class MusicRepository(private val context: Context) {
         if (!hasAudioPermission()) return@withContext LibraryScanResult.PermissionRequired
         val prefs = UserPreferences(context)
         val folderUriStr = prefs.musicFolderUri.firstOrNull()
+        val filterShortTracks = prefs.filterShortTracks.firstOrNull() ?: true
 
         val result = runCatching {
-            LibraryScanResult.Success(mediaStoreSource.queryMediaStore(folderUriStr), 0)
+            LibraryScanResult.Success(mediaStoreSource.queryMediaStore(folderUriStr, filterShortTracks), 0)
         }.getOrElse {
             LibraryScanResult.Error(it.message ?: "Gagal memindai koleksi musik.")
         }
@@ -45,9 +46,11 @@ class MusicRepository(private val context: Context) {
             val needsMigration = migrationVersion < CURRENT_MEDIA_ID_VERSION
             var mapping: Map<String, String> = emptyMap()
             database.withTransaction {
-                if (needsMigration) mapping = migrateLegacyMediaIds(result.songs)
+                val initialExisting = musicDao.getAllSongsOnce()
+                if (needsMigration) mapping = migrateLegacyMediaIds(result.songs, initialExisting)
                 val songs = result.songs
-                val existingById = musicDao.getAllSongsOnce().associateBy { it.mediaId }
+                val existingEntities = if (mapping.isNotEmpty()) musicDao.getAllSongsOnce() else initialExisting
+                val existingById = existingEntities.associateBy { it.mediaId }
                 val entities = songs.map { song ->
                     MediaMapper.mergeWithExisting(song, existingById[song.stableId])
                 }
@@ -65,14 +68,44 @@ class MusicRepository(private val context: Context) {
         result
     }
 
-    private suspend fun migrateLegacyMediaIds(fresh: List<Song>): Map<String, String> {
-        val existing = musicDao.getAllSongsOnce()
+    private suspend fun migrateLegacyMediaIds(
+        fresh: List<Song>,
+        existing: List<com.naomi.hoshimusic.data.db.SongEntity>
+    ): Map<String, String> {
         if (existing.isEmpty()) return emptyMap()
-        val freshByPhysical = fresh.associateBy { it.displayName to it.fileSize }
+        val freshByKey = fresh.groupBy { it.displayName to it.fileSize }
+        val existingByKey = existing.groupBy { it.displayName to it.fileSize }
         val mapping = mutableMapOf<String, String>()
+        val usedTargets = mutableSetOf<String>()
+
         existing.forEach { old ->
-            val match = freshByPhysical[old.displayName to old.fileSize] ?: return@forEach
-            if (old.mediaId != match.stableId) {
+            val key = old.displayName to old.fileSize
+            val freshCandidates = freshByKey[key] ?: return@forEach
+            val existingCandidates = existingByKey[key] ?: return@forEach
+
+            val match = if (freshCandidates.size == 1 && existingCandidates.size == 1) {
+                freshCandidates.first()
+            } else {
+                // Disambiguate cross-folder (displayName, fileSize) collisions by folder/volume
+                val oldDir = old.relativePath.trim('/')
+                val sameFolderExistingCount = existingCandidates.count {
+                    it.relativePath.trim('/') == oldDir && it.volumeName == old.volumeName
+                }
+                if (sameFolderExistingCount != 1) return@forEach
+                val folderMatches = freshCandidates.filter {
+                    it.relativePath.trim('/') == oldDir && it.volumeName == old.volumeName
+                }
+                if (folderMatches.size == 1) {
+                    folderMatches.first()
+                } else {
+                    val pathOnlyExistingCount = existingCandidates.count { it.relativePath.trim('/') == oldDir }
+                    val pathOnlyFresh = freshCandidates.filter { it.relativePath.trim('/') == oldDir }
+                    if (pathOnlyExistingCount == 1 && pathOnlyFresh.size == 1) pathOnlyFresh.first()
+                    else return@forEach
+                }
+            }
+
+            if (old.mediaId != match.stableId && usedTargets.add(match.stableId)) {
                 musicDao.remapSongMediaIdSafely(old.mediaId, match.stableId)
                 mapping[old.mediaId] = match.stableId
             }

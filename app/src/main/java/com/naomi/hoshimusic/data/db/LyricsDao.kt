@@ -13,6 +13,6 @@ interface LyricsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLyrics(lyrics: LyricsCacheEntity)
 
-    @Query("DELETE FROM lyrics_cache WHERE mediaId = :mediaId")
+    @Query("DELETE FROM lyrics_cache WHERE mediaId = :mediaId OR mediaId LIKE replace(replace(replace(:mediaId, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '\\_%' ESCAPE '\\'")
     suspend fun deleteLyrics(mediaId: String)
 }

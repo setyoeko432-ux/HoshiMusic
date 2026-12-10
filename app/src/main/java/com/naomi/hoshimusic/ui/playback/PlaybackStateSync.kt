@@ -96,6 +96,25 @@ internal class PlaybackStateSync(
             btClarityActive = previous.btClarityActive
         )
 
+        val shouldRefreshQueue = (refreshQueue || previous.queueMediaIds.isEmpty() || previous.queueSongs.isEmpty()) && !isTransitioning
+        val nextQueueMediaIds: List<String>
+        val nextQueueSongs: List<Song>
+        if (shouldRefreshQueue) {
+            val count = active.mediaItemCount
+            val ids = ArrayList<String>(count)
+            val songs = ArrayList<Song>(count)
+            for (idx in 0 until count) {
+                val mItem = active.getMediaItemAt(idx)
+                ids.add(mItem.mediaId)
+                songs.add(knownSongs[mItem.mediaId] ?: MediaMapper.fromMediaItem(mItem))
+            }
+            nextQueueMediaIds = ids
+            nextQueueSongs = songs
+        } else {
+            nextQueueMediaIds = previous.queueMediaIds
+            nextQueueSongs = previous.queueSongs
+        }
+
         val next = previous.copy(
             isConnected = true, 
             mediaId = nextMediaId,
@@ -106,15 +125,8 @@ internal class PlaybackStateSync(
             durationMs = if (duration > 0) duration else if (isTransitioning) previous.durationMs else 0L,
             shuffleEnabled = active.shuffleModeEnabled, 
             repeatMode = active.repeatMode,
-            queueMediaIds = if ((refreshQueue || previous.queueMediaIds.isEmpty()) && !isTransitioning)
-                (0 until active.mediaItemCount).map { active.getMediaItemAt(it).mediaId }
-            else previous.queueMediaIds,
-            queueSongs = if ((refreshQueue || previous.queueSongs.isEmpty()) && !isTransitioning)
-                (0 until active.mediaItemCount).map { idx ->
-                    val mItem = active.getMediaItemAt(idx)
-                    knownSongs[mItem.mediaId] ?: MediaMapper.fromMediaItem(mItem)
-                }
-            else previous.queueSongs,
+            queueMediaIds = nextQueueMediaIds,
+            queueSongs = nextQueueSongs,
             currentQueueIndex = active.currentMediaItemIndex, 
             playbackSpeed = active.playbackParameters.speed, 
             outputVolume = masterVolume,

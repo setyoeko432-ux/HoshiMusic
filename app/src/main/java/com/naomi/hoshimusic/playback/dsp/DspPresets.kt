@@ -167,7 +167,7 @@ object DspPresets {
         val bands = ArrayList<PeqBand>(PEQ_MAX_BANDS)
         var preamp = 0f
         val filterLine = Regex(
-            pattern = "(?i)^\\s*Filter\\s*\\d+.*?(PK|LS|LSC|HS|HSC).*?Fc\\s*([0-9]+(?:\\.[0-9]+)?).*?Gain\\s*(-?[0-9]+(?:\\.[0-9]+)?).*?Q\\s*([0-9]+(?:\\.[0-9]+)?)"
+            pattern = "(?i)^\\s*Filter\\s*\\d+\\s*:?\\s*ON\\s+(PK|LS|LSC|HS|HSC).*?Fc\\s*([0-9]+(?:\\.[0-9]+)?).*?Gain\\s*(-?[0-9]+(?:\\.[0-9]+)?).*?Q\\s*([0-9]+(?:\\.[0-9]+)?)"
         )
         val tripleLine = Regex(
             pattern = "^\\s*([0-9]+(?:\\.[0-9]+)?)\\s*[,;]\\s*(-?[0-9]+(?:\\.[0-9]+)?)\\s*[,;]\\s*([0-9]+(?:\\.[0-9]+)?)\\s*$"

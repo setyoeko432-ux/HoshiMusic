@@ -3,12 +3,11 @@ package com.naomi.hoshimusic
 import com.naomi.hoshimusic.data.*
 import com.naomi.hoshimusic.util.*
 import com.naomi.hoshimusic.ui.*
+import com.naomi.hoshimusic.ui.player.isStaticLyrics
 import com.naomi.hoshimusic.ui.player.originalLyricText
 import com.naomi.hoshimusic.ui.player.resolvedRomanizedText
+import com.naomi.hoshimusic.ui.player.sanitizeLyricText
 import com.naomi.hoshimusic.data.lrc.*
-import com.naomi.hoshimusic.data.metadata.InstrumentalTransitionDetector
-import com.naomi.hoshimusic.data.metadata.LrcInstrumentalEngine
-import com.naomi.hoshimusic.playback.dsp.VocalTelemetryState
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +24,7 @@ class HoshiMusicConsolidatedTest {
 
     private fun parseLyrics(lrc: String) =
         LrcParser.parse(lrc).filter { it.text != LrcParser.INSTRUMENTAL_MARKER }
-            .map { it.copy(text = it.text.replace("\uE000", "")) }
+            .map { it.copy(text = it.text) }
 
     private fun isMarker(line: LyricLine) = line.text == LrcParser.INSTRUMENTAL_MARKER
 
@@ -574,7 +573,7 @@ class HoshiMusicConsolidatedTest {
             
             lines.forEach { line ->
                 totalLines++
-                val clean = line.text.substringBefore("|").replace("\uE000", "").trim()
+                val clean = line.text.substringBefore("|").trim()
                 
                 when {
                     LrcParser.isInstrumental(clean) -> totalInstrumental++
@@ -622,7 +621,7 @@ class HoshiMusicConsolidatedTest {
 
     @Test
     fun `originalLyricText strips markers and romanization`() {
-        val line = LyricLine(timestampMs = 0L, text = "夜空\uE000|yozora")
+        val line = LyricLine(timestampMs = 0L, text = "夜空|yozora")
         assertEquals("夜空", line.originalLyricText())
     }
 
@@ -635,7 +634,7 @@ class HoshiMusicConsolidatedTest {
 
     @Test
     fun `latin text with marker remains correct`() {
-        val line = LyricLine(timestampMs = 0L, text = "Hello\uE000")
+        val line = LyricLine(timestampMs = 0L, text = "Hello")
         assertEquals("Hello", line.originalLyricText())
         assertNull(line.resolvedRomanizedText())
     }
@@ -791,25 +790,34 @@ class HoshiMusicConsolidatedTest {
     // =========================================================================
 
     @Test
-    fun `test explicit marker - transitions to instrumental`() {
-        val detector = InstrumentalTransitionDetector()
-        val ann = InstrumentalAnnotation(InstrumentalSource.EXPLICIT_LRC, 1000, 5000)
-        
-        // Before timestamp
-        var state = detector.update(500, 0, ann, VocalTimingConfidence.HIGH, null, false)
-        assertTrue(state is LyricPresentationState.Vocal)
-        
-        // At timestamp
-        state = detector.update(1000, 0, ann, VocalTimingConfidence.HIGH, null, false)
-        assertTrue(state is LyricPresentationState.Instrumental)
+    fun `sanitizeLyricText preserves apostrophes and quotes`() {
+        assertEquals("I'm \"alive\" today", sanitizeLyricText("[00:10.00]I'm \"alive\"<00:11.00> today"))
     }
 
     @Test
-    fun `test inferred gap - ignored in explicit only policy`() {
-        val detector = InstrumentalTransitionDetector()
-        val ann = InstrumentalAnnotation(InstrumentalSource.INFERRED_GAP, 1000, 10000)
-        val state = detector.update(2000, 0, ann, VocalTimingConfidence.HIGH, null, false)
-        assertTrue("Inferred gaps must be ignored", state is LyricPresentationState.Vocal)
+    fun `buildLyricAnnotatedString renders ORIGINAL tokens`() {
+        val tokens = listOf(LyricToken(0L, "Hello "), LyricToken(500L, "world"))
+        val line = LyricLine(timestampMs = 0L, text = "Hello world", tokens = tokens)
+        val result = com.naomi.hoshimusic.ui.player.buildLyricAnnotatedString(
+            line = line,
+            currentPositionMs = 500L,
+            activeColor = androidx.compose.ui.graphics.Color.White,
+            inactiveColor = androidx.compose.ui.graphics.Color.Gray,
+            displayMode = LyricDisplayMode.ORIGINAL
+        )
+        assertEquals("Hello world", result.text)
+    }
+
+    @Test
+    fun `isStaticLyrics handles 1-line 0ms synced vs unsynced lyrics`() {
+        val singleSynced = LyricsResult(lines = listOf(LyricLine(0L, "Only line")))
+        assertFalse(isStaticLyrics(singleSynced))
+
+        val unsynced = LyricsResult(lines = listOf(LyricLine(0L, "Line 1"), LyricLine(1L, "Line 2")))
+        assertTrue(isStaticLyrics(unsynced))
+
+        val explicitStatic = LyricsResult(lines = listOf(LyricLine(0L, "Only line")), sourceName = "Embedded (Static)")
+        assertTrue(isStaticLyrics(explicitStatic))
     }
 
     @Test
@@ -874,7 +882,7 @@ class HoshiMusicConsolidatedTest {
     }
 
     @Test
-    fun `test double tap cycle in Romaji toggle mode toggles between ORIGINAL and ROMANIZED`() = kotlinx.coroutines.test.runTest {
+    fun `test double tap cycle cycles through ORIGINAL ROMANIZED TRANSLATED when both exist`() = kotlinx.coroutines.test.runTest {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val sampleLine = LyricLine(timestampMs = 0L, text = "夜空", translation = "Langit Malam", romanizedText = "yozora")
         val uiState = kotlinx.coroutines.flow.MutableStateFlow(PlaybackUiState(lyrics = LyricsResult(lines = listOf(sampleLine))))
@@ -889,27 +897,27 @@ class HoshiMusicConsolidatedTest {
             onRecallPresetForRoute = {}
         )
 
-        // 1. Enable Romaji toggle mode
-        coordinator.setRomanizationEnabled(true)
+        // 1. Start in ORIGINAL -> ROMANIZED
+        coordinator.cycleLyricDisplayMode()
         testScheduler.advanceUntilIdle()
         assertEquals(LyricDisplayMode.ROMANIZED, uiState.value.displayMode)
 
-        // 2. Double tap (cycle mode) -> Switches to ORIGINAL (Lirik Asli)
+        // 2. ROMANIZED -> TRANSLATED
+        coordinator.cycleLyricDisplayMode()
+        testScheduler.advanceUntilIdle()
+        assertEquals(LyricDisplayMode.TRANSLATED, uiState.value.displayMode)
+
+        // 3. TRANSLATED -> ORIGINAL
         coordinator.cycleLyricDisplayMode()
         testScheduler.advanceUntilIdle()
         assertEquals(LyricDisplayMode.ORIGINAL, uiState.value.displayMode)
-
-        // 3. Double tap again -> Switches back to ROMANIZED
-        coordinator.cycleLyricDisplayMode()
-        testScheduler.advanceUntilIdle()
-        assertEquals(LyricDisplayMode.ROMANIZED, uiState.value.displayMode)
     }
 
     @Test
-    fun `test double tap cycle in Terjemahan toggle mode toggles between ORIGINAL and TRANSLATED`() = kotlinx.coroutines.test.runTest {
+    fun `test double tap cycle does not toggle into ROMANIZED when no romanization exists`() = kotlinx.coroutines.test.runTest {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
-        val sampleLine = LyricLine(timestampMs = 0L, text = "夜空", translation = "Langit Malam", romanizedText = "yozora")
-        val uiState = kotlinx.coroutines.flow.MutableStateFlow(PlaybackUiState(lyrics = LyricsResult(lines = listOf(sampleLine))))
+        val englishLine = LyricLine(timestampMs = 0L, text = "Hello world", translation = null, romanizedText = null)
+        val uiState = kotlinx.coroutines.flow.MutableStateFlow(PlaybackUiState(lyrics = LyricsResult(lines = listOf(englishLine))))
         
         val coordinator = com.naomi.hoshimusic.ui.playback.PreferenceCoordinator(
             scope = this,
@@ -921,19 +929,8 @@ class HoshiMusicConsolidatedTest {
             onRecallPresetForRoute = {}
         )
 
-        // 1. Enable Translation toggle mode
-        coordinator.setTranslationMode(true)
-        testScheduler.advanceUntilIdle()
-        assertEquals(LyricDisplayMode.TRANSLATED, uiState.value.displayMode)
-
-        // 2. Double tap (cycle mode) -> Switches to ORIGINAL (Lirik Asli)
         coordinator.cycleLyricDisplayMode()
         testScheduler.advanceUntilIdle()
         assertEquals(LyricDisplayMode.ORIGINAL, uiState.value.displayMode)
-
-        // 3. Double tap again -> Switches back to TRANSLATED
-        coordinator.cycleLyricDisplayMode()
-        testScheduler.advanceUntilIdle()
-        assertEquals(LyricDisplayMode.TRANSLATED, uiState.value.displayMode)
     }
 }

@@ -32,8 +32,10 @@ class AudioClassifierEngine(
 
     private fun checkModelAvailability() {
         try {
-            val assetList = context.assets.list("models")
-            isModelAvailable = assetList?.contains("audio_genre_classifier.tflite") == true
+            val dir = modelAssetName.substringBeforeLast('/', "")
+            val file = modelAssetName.substringAfterLast('/')
+            val assetList = context.assets.list(dir)
+            isModelAvailable = assetList?.contains(file) == true
         } catch (e: Exception) {
             isModelAvailable = false
         }

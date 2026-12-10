@@ -398,7 +398,7 @@ private fun PipelineVerticalNode(
             }
         }
         Spacer(Modifier.width(16.dp))
-        Column(modifier = Modifier.padding(bottom = if (isLast) 0.dp else 32.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(bottom = if (isLast) 0.dp else 32.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
@@ -424,8 +424,9 @@ private fun ParserDetailRow(label: String, value: String, textColor: Color) {
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
             color = textColor.copy(alpha = 0.5f),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(0.45f)
         )
+        Spacer(Modifier.width(12.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
@@ -433,9 +434,9 @@ private fun ParserDetailRow(label: String, value: String, textColor: Color) {
             color = textColor,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.End,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(0.55f)
         )
     }
 }

@@ -26,9 +26,9 @@ data class AudioFormatInfo(
         return when {
             ctn == "FLAC" -> "FLAC"
             (ctn == "MPEG_AUDIO" || ctn == "MP3") && cdc == "MP3" -> "MP3"
-            ctn == "WAV" -> "WAV • ${cdc ?: "PCM"}"
-            ctn == "OGG" -> "OGG • ${cdc ?: "VORBIS"}"
-            (ctn == "MP4" || ctn == "M4A") -> "M4A • ${cdc ?: "AAC"}"
+            ctn == "WAV" -> if (!cdc.isNullOrBlank()) "WAV • $cdc" else "WAV"
+            ctn == "OGG" -> if (!cdc.isNullOrBlank()) "OGG • $cdc" else "OGG"
+            (ctn == "MP4" || ctn == "M4A") -> if (!cdc.isNullOrBlank()) "M4A • $cdc" else "M4A"
             ctn == "AIFF" -> "AIFF"
             ctn == "ASF" || ctn == "WMA" -> "WMA"
             ctn == "DSF" -> "DSF"
