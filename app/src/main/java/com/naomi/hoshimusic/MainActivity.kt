@@ -48,11 +48,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeConfig by remember(playbackViewModel) {
                 playbackViewModel.uiState
-                    .map { RootThemeConfig(it.appTheme, it.dynamicColorEnabled) }
+                    .map { RootThemeConfig(it.appTheme) }
                     .distinctUntilChanged()
             }.collectAsStateWithLifecycle(
                 initialValue = playbackViewModel.uiState.value.let {
-                    RootThemeConfig(it.appTheme, it.dynamicColorEnabled)
+                    RootThemeConfig(it.appTheme)
                 }
             )
 
@@ -62,7 +62,6 @@ class MainActivity : ComponentActivity() {
                     2 -> true
                     else -> androidx.compose.foundation.isSystemInDarkTheme()
                 },
-                dynamicColor = themeConfig.dynamicColorEnabled,
             ) {
                 val appPlaybackConfig by remember(playbackViewModel) {
                     playbackViewModel.uiState
@@ -99,6 +98,7 @@ class MainActivity : ComponentActivity() {
                 var hasAudioPermission by remember { mutableStateOf(hasAudioPermission()) }
                 var hasBluetoothPermission by remember { mutableStateOf(hasBluetoothConnectPermission()) }
                 var pendingExport by remember { mutableStateOf<LocalPlaylist?>(null) }
+                var pendingBackgroundPlaylistId by remember { mutableStateOf<String?>(null) }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions(),
@@ -112,6 +112,15 @@ class MainActivity : ComponentActivity() {
                 val importPlaylistLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocument(),
                 ) { uri -> uri?.let(libraryViewModel::importM3u) }
+                val pickPlaylistBackgroundLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    val playlistId = pendingBackgroundPlaylistId
+                    if (uri != null && playlistId != null) {
+                        libraryViewModel.updatePlaylistBackground(playlistId, uri)
+                    }
+                    pendingBackgroundPlaylistId = null
+                }
                 val exportPlaylistLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.CreateDocument("audio/x-mpegurl"),
                 ) { uri ->
@@ -145,6 +154,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+                val searchState by libraryViewModel.searchUiState.collectAsStateWithLifecycle()
                 LaunchedEffect(libraryState.songs) { playbackViewModel.updateLibrary(libraryState.songs) }
 
                 val onRequestPermission = remember(permissionLauncher) {
@@ -155,6 +165,17 @@ class MainActivity : ComponentActivity() {
                 }
                 val onImportPlaylist = remember(importPlaylistLauncher) {
                     { importPlaylistLauncher.launch(M3U_MIME_TYPES) }
+                }
+                val onChangePlaylistBackground = remember(pickPlaylistBackgroundLauncher) {
+                    { playlistId: String ->
+                        pendingBackgroundPlaylistId = playlistId
+                        pickPlaylistBackgroundLauncher.launch(arrayOf("image/*"))
+                    }
+                }
+                val onResetPlaylistBackground = remember(libraryViewModel) {
+                    { playlistId: String ->
+                        libraryViewModel.updatePlaylistBackground(playlistId, null)
+                    }
                 }
                 val onExportPlaylist = remember(exportPlaylistLauncher) {
                     { playlist: LocalPlaylist ->
@@ -177,11 +198,15 @@ class MainActivity : ComponentActivity() {
                     hasAudioPermission = hasAudioPermission,
                     hasBluetoothPermission = hasBluetoothPermission,
                     libraryState = libraryState,
+                    searchState = searchState,
                     playbackViewModel = playbackViewModel,
                     onRequestPermission = onRequestPermission,
                     onRequestBluetoothPermission = onRequestBluetoothPermission,
                     onRefresh = libraryViewModel::refresh,
                     onQueryChange = libraryViewModel::updateQuery,
+                    onSearchScopeChange = libraryViewModel::updateSearchScope,
+                    onRecordSearchHistory = libraryViewModel::recordSearchHistory,
+                    onClearSearchHistory = libraryViewModel::clearSearchHistory,
                     onToggleFavorite = libraryViewModel::toggleFavorite,
                     onToggleHiddenFolder = libraryViewModel::toggleHiddenFolder,
                     onCreatePlaylist = libraryViewModel::createPlaylist,
@@ -189,6 +214,8 @@ class MainActivity : ComponentActivity() {
                     onAddSongToPlaylist = libraryViewModel::addSongToPlaylist,
                     onAddSongsToPlaylist = libraryViewModel::addSongsToPlaylist,
                     onRenamePlaylist = libraryViewModel::renamePlaylist,
+                    onChangePlaylistBackground = onChangePlaylistBackground,
+                    onResetPlaylistBackground = onResetPlaylistBackground,
                     onRemoveSongFromPlaylist = libraryViewModel::removeSongFromPlaylist,
                     onImportPlaylist = onImportPlaylist,
                     onExportPlaylist = onExportPlaylist,
@@ -198,7 +225,6 @@ class MainActivity : ComponentActivity() {
                     onSetLyricPriority = playbackViewModel::setLyricPriority,
                     onSetGaplessEnabled = playbackViewModel::setGaplessEnabled,
                     onSetNormalizationEnabled = playbackViewModel::setNormalizationEnabled,
-                    onSetDynamicColorEnabled = playbackViewModel::setDynamicColorEnabled,
                     onSetAppTheme = playbackViewModel::setAppTheme,
                     onSetRomanizationEnabled = playbackViewModel::setRomanizationEnabled,
                     onSetTranslationMode = playbackViewModel::setTranslationMode,
@@ -289,7 +315,6 @@ class MainActivity : ComponentActivity() {
 @Immutable
 private data class RootThemeConfig(
     val appTheme: Int,
-    val dynamicColorEnabled: Boolean,
 )
 
 @Immutable

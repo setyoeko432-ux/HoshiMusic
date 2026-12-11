@@ -37,3 +37,18 @@ internal data class LibraryUiState(
     val errorMessage: String? = null,
     val notice: String? = null,
 )
+
+internal enum class SearchScopeFilter(val label: String) {
+    All("Semua"),
+    Title("Judul"),
+    Artist("Artis"),
+    Album("Album"),
+}
+
+@Immutable
+internal data class SearchUiState(
+    val query: String = "",
+    val scope: SearchScopeFilter = SearchScopeFilter.All,
+    val results: List<Song> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
+)

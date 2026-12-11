@@ -18,14 +18,14 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -305,6 +305,7 @@ internal fun PlaylistDetail(
     songs: List<Song>,
     favoriteIds: Set<String>,
     currentMediaId: String?,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onBack: () -> Unit,
@@ -313,108 +314,282 @@ internal fun PlaylistDetail(
     onAddToQueue: (Song) -> Unit,
     onAddSongs: (List<String>) -> Unit = {},
     onRename: (String) -> Unit = {},
+    onChangeBackground: () -> Unit = {},
+    onResetBackground: (() -> Unit)? = null,
+    onExport: (() -> Unit)? = null,
     onRemoveSong: (String) -> Unit,
 ) {
     var showRenameDialog by remember { mutableStateOf(false) }
     var showAddSongsSheet by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     val byId = remember(songs) { songs.associateBy(Song::stableId) }
     val resolved = remember(playlist.songIds, byId) { playlist.songIds.mapNotNull(byId::get) }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val totalDurationMs = remember(resolved) { resolved.sumOf { it.durationMs } }
-        val artworks = remember(resolved) { resolved.map { it.artworkUri?.toString() } }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+    val totalDurationMs = remember(resolved) { resolved.sumOf { it.durationMs } }
+    val artworks = remember(resolved) { resolved.map { it.artworkUri?.toString() } }
+    val headerImageModel = remember(playlist.backgroundUri, artworks) {
+        playlist.backgroundUri?.takeIf { it.isNotBlank() } ?: artworks.firstOrNull { !it.isNullOrBlank() }
+    }
+    val backgroundColor = MaterialTheme.colorScheme.background
+
+    Column(Modifier.fillMaxSize().background(backgroundColor)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .heightIn(min = 210.dp)
         ) {
-            MotionIconButton({ onBack() }, Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", tint = MaterialTheme.colorScheme.onSurface)
-            Text(
-                "Detail Playlist",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
+            if (headerImageModel != null) {
+                AsyncImage(
+                    model = headerImageModel,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primaryContainer,
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    backgroundColor
+                                )
+                            )
+                        )
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to backgroundColor.copy(alpha = 0.25f),
+                            0.45f to Color.Transparent,
+                            0.82f to backgroundColor.copy(alpha = 0.78f),
+                            1.0f to backgroundColor
+                        )
+                    )
             )
-            MotionIconButton({ showRenameDialog = true }, Icons.Rounded.Edit, "Ubah nama playlist", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            MotionIconButton({ showAddSongsSheet = true }, Icons.Rounded.Add, "Tambah lagu", tint = MaterialTheme.colorScheme.primary)
-        }
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-        ) {
+
             Row(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MosaicPlaylistArtwork(artworks = artworks, size = 88.dp, cornerRadius = 20.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = playlist.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface
+                FilledTonalIconButton(
+                    onClick = onBack,
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (totalDurationMs > 0L) "${resolved.size} lagu • ${formatDuration(totalDurationMs)}" else "${resolved.size} lagu",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { if (resolved.isNotEmpty()) onPlaySongs(resolved, 0) },
-                            enabled = resolved.isNotEmpty(),
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali")
+                }
+
+                Box {
+                    FilledTonalIconButton(
+                        onClick = { showOverflowMenu = true },
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "Menu playlist")
+                    }
+
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Ganti Background") },
+                            leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onChangeBackground()
+                            }
+                        )
+                        if (onResetBackground != null) {
+                            DropdownMenuItem(
+                                text = { Text("Reset Background") },
+                                leadingIcon = { Icon(Icons.Rounded.HideImage, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onResetBackground()
+                                }
                             )
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Putar", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
-                        FilledTonalButton(
-                            onClick = { if (resolved.isNotEmpty()) onPlaySongs(resolved.shuffled(), 0) },
+                        DropdownMenuItem(
+                            text = { Text("Tambah Lagu") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                showAddSongsSheet = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Putar Acak") },
+                            leadingIcon = { Icon(Icons.Rounded.Shuffle, contentDescription = null) },
                             enabled = resolved.isNotEmpty(),
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            onClick = {
+                                showOverflowMenu = false
+                                if (resolved.isNotEmpty()) onPlaySongs(resolved.shuffled(), 0)
+                            }
+                        )
+                        if (onExport != null) {
+                            DropdownMenuItem(
+                                text = { Text("Ekspor M3U") },
+                                leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onExport()
+                                }
                             )
-                        ) {
-                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Acak", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
-        }
-        if (resolved.isEmpty()) EmptyState(Icons.AutoMirrored.Rounded.QueueMusic, "Playlist kosong", "Tambahkan lagu melalui menu tindakan lagu.")
-        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)) {
-            itemsIndexed(resolved, key = { index, it -> "pl_${index}_${it.id}_${it.stableId}" }, contentType = { _, _ -> "song" }) { index, song ->
-                SongRow(
-                    song = song,
-                    isFavorite = song.stableId in favoriteIds,
-                    isPlaying = song.stableId == currentMediaId,
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    onClick = { onPlaySongs(resolved, index) },
-                    onLongPress = { onRemoveSong(song.stableId) },
-                    onToggleFavorite = { onToggleFavorite(song.stableId) },
-                    onSwipeQueue = { onAddToQueue(song) },
-                    onAction = { onRemoveSong(song.stableId) },
-                    actionIcon = Icons.Rounded.Delete,
-                    actionDescription = "Hapus dari playlist",
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = { showRenameDialog = true },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Ubah nama playlist",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "${resolved.size}",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Lagu",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column {
+                    Text(
+                        text = formatPlaylistDurationShort(totalDurationMs),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Durasi",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            FilledIconButton(
+                onClick = { if (resolved.isNotEmpty()) onPlaySongs(resolved, 0) },
+                enabled = resolved.isNotEmpty(),
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
+                modifier = Modifier.size(52.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Putar playlist",
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
+
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+
+        if (resolved.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    EmptyState(
+                        Icons.AutoMirrored.Rounded.QueueMusic,
+                        "Playlist kosong",
+                        "Tambahkan lagu melalui menu titik tiga atau menu lagu."
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp)
+            ) {
+                itemsIndexed(
+                    resolved,
+                    key = { index, it -> "pl_${index}_${it.id}_${it.stableId}" },
+                    contentType = { _, _ -> "song" }
+                ) { index, song ->
+                    SongRow(
+                        song = song,
+                        isFavorite = song.stableId in favoriteIds,
+                        isPlaying = song.stableId == currentMediaId,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        onClick = { onPlaySongs(resolved, index) },
+                        onLongPress = { onRemoveSong(song.stableId) },
+                        onToggleFavorite = { onToggleFavorite(song.stableId) },
+                        onSwipeQueue = { onAddToQueue(song) },
+                        onAction = { onRemoveSong(song.stableId) },
+                        actionIcon = Icons.Rounded.Delete,
+                        actionDescription = "Hapus dari playlist",
+                    )
+                }
             }
         }
     }
@@ -433,5 +608,18 @@ internal fun PlaylistDetail(
             onDismiss = { showAddSongsSheet = false },
             onAddSelected = onAddSongs
         )
+    }
+}
+
+private fun formatPlaylistDurationShort(durationMs: Long): String {
+    if (durationMs <= 0L) return "0m"
+    val totalMinutes = (durationMs / 60_000L).toInt()
+    val hours = totalMinutes / 60
+    val minutes = totalMinutes % 60
+    return when {
+        hours > 0 && minutes > 0 -> "${hours}j ${minutes}m"
+        hours > 0 -> "${hours}j"
+        totalMinutes > 0 -> "${totalMinutes}m"
+        else -> "< 1m"
     }
 }

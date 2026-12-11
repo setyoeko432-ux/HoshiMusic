@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
@@ -28,16 +30,23 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import com.naomi.hoshimusic.data.LocalPlaylist
 import com.naomi.hoshimusic.data.Song
 import com.naomi.hoshimusic.ui.components.RhythmHeroCard
@@ -70,6 +84,7 @@ import com.naomi.hoshimusic.util.formatDuration
 @Composable
 internal fun HomeContent(
     libraryState: LibraryUiState,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     onSearchClick: () -> Unit,
     onPlaySongs: (List<Song>, Int) -> Unit,
     onOpenPlaylist: (String) -> Unit,
@@ -97,18 +112,21 @@ internal fun HomeContent(
         if (screenWidthDp >= 600) PageSize.Fixed(400.dp) else PageSize.Fill
     }
     val pagerState = rememberPagerState(pageCount = { carouselSongs.size })
+    val recentlyAddedListState = rememberLazyListState()
+    val recentlyPlayedListState = rememberLazyListState()
     val songCardWidth = when {
         screenWidthDp >= 600 -> 152.dp
         screenWidthDp < 360 -> 120.dp
         else -> 132.dp
     }
-    val playlistCardWidth = when {
-        screenWidthDp >= 600 -> 176.dp
-        screenWidthDp < 360 -> 144.dp
-        else -> 158.dp
+    val playlistCardWidth = if (libraryState.playlists.size <= 1) {
+        (screenWidthDp.dp - 40.dp).coerceAtLeast(260.dp)
+    } else {
+        (screenWidthDp.dp - 64.dp).coerceIn(280.dp, 380.dp)
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
@@ -154,6 +172,8 @@ internal fun HomeContent(
             ) {
                 if (recentlyAdded.isNotEmpty()) {
                     LazyRow(
+                        state = recentlyAddedListState,
+                        modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -180,6 +200,8 @@ internal fun HomeContent(
             ) {
                 if (recentlyPlayed.isNotEmpty()) {
                     LazyRow(
+                        state = recentlyPlayedListState,
+                        modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -254,9 +276,7 @@ internal fun HomeContent(
                                 songsById = songsById,
                                 cardWidth = playlistCardWidth,
                                 onClick = { onOpenPlaylist(playlist.id) },
-                                onQuickPlay = { resolved ->
-                                    if (resolved.isNotEmpty()) onPlaySongs(resolved, 0)
-                                }
+                                onPlaySongs = onPlaySongs
                             )
                         }
                     }
@@ -551,11 +571,14 @@ private fun RecentlyPlayedCard(
     onClick: () -> Unit,
 ) {
     val artworkSize = (cardWidth - 20.dp).coerceAtLeast(84.dp)
+    val cardShape = RoundedCornerShape(20.dp)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.width(cardWidth)
+        modifier = Modifier
+            .width(cardWidth)
+            .clip(cardShape)
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Artwork(song.artworkUri, artworkSize, 14.dp)
@@ -661,75 +684,203 @@ private fun FrequentlyPlayedRow(
 private fun PlaylistCard(
     playlist: LocalPlaylist,
     songsById: Map<String, Song>,
-    cardWidth: Dp = 158.dp,
+    cardWidth: Dp = 320.dp,
     onClick: () -> Unit,
-    onQuickPlay: (List<Song>) -> Unit,
+    onPlaySongs: (List<Song>, Int) -> Unit,
 ) {
     val resolvedSongs = remember(playlist.songIds, songsById) {
         playlist.songIds.mapNotNull(songsById::get)
     }
     val artworks = remember(resolvedSongs) { resolvedSongs.map { it.artworkUri?.toString() } }
     val totalDurationMs = remember(resolvedSongs) { resolvedSongs.sumOf { it.durationMs } }
+    val previewSongs = remember(resolvedSongs) { resolvedSongs.take(3) }
+    val bannerModel = remember(playlist.backgroundUri, artworks) {
+        playlist.backgroundUri?.takeIf { it.isNotBlank() } ?: artworks.firstOrNull { !it.isNullOrBlank() }
+    }
+    val cardColor = MaterialTheme.colorScheme.surfaceContainer
 
-    Surface(
+    Card(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        colors = CardDefaults.cardColors(containerColor = cardColor),
         modifier = Modifier.width(cardWidth)
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(116.dp),
-                contentAlignment = Alignment.Center
+                    .aspectRatio(16f / 9f)
             ) {
-                MosaicPlaylistArtwork(
-                    artworks = artworks,
-                    size = cardWidth - 20.dp,
-                    cornerRadius = 16.dp,
-                    modifier = Modifier.fillMaxSize()
+                if (bannerModel != null) {
+                    AsyncImage(
+                        model = bannerModel,
+                        contentDescription = playlist.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    MosaicPlaylistArtwork(
+                        artworks = artworks,
+                        size = cardWidth,
+                        cornerRadius = 0.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.40f to Color.Transparent,
+                                0.85f to cardColor.copy(alpha = 0.82f),
+                                1.0f to cardColor
+                            )
+                        )
                 )
-                if (resolvedSongs.isNotEmpty()) {
-                    Surface(
-                        onClick = { onQuickPlay(resolvedSongs) },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = playlist.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (totalDurationMs > 0L) {
+                                "${resolvedSongs.size} lagu • ${formatDuration(totalDurationMs)}"
+                            } else {
+                                "${playlist.songIds.size} lagu"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (resolvedSongs.isNotEmpty()) {
+                        Spacer(Modifier.width(10.dp))
+                        FilledIconButton(
+                            onClick = { onPlaySongs(resolvedSongs, 0) },
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.size(44.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "Putar ${playlist.name}",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = playlist.name,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = if (totalDurationMs > 0L) "${resolvedSongs.size} lagu • ${formatDuration(totalDurationMs)}"
-                else "${playlist.songIds.size} lagu",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+
+            if (previewSongs.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    previewSongs.forEachIndexed { index, song ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onPlaySongs(resolvedSongs, index) }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (song.artworkUri != null) {
+                                AsyncImage(
+                                    model = song.artworkUri,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MusicNote,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = song.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${song.artist} • ${formatDuration(song.durationMs)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (resolvedSongs.isEmpty()) "Buka playlist"
+                    else "Ketuk untuk lihat semua ${resolvedSongs.size} lagu",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

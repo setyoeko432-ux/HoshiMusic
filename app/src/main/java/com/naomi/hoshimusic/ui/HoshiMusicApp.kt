@@ -47,11 +47,15 @@ internal fun HoshiMusicApp(
     hasAudioPermission: Boolean,
     hasBluetoothPermission: Boolean,
     libraryState: LibraryUiState,
+    searchState: SearchUiState = SearchUiState(),
     playbackViewModel: PlaybackViewModel,
     onRequestPermission: () -> Unit,
     onRequestBluetoothPermission: () -> Unit,
     onRefresh: () -> Unit,
     onQueryChange: (String) -> Unit,
+    onSearchScopeChange: (SearchScopeFilter) -> Unit = {},
+    onRecordSearchHistory: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
     onToggleFavorite: (String) -> Unit,
     onToggleHiddenFolder: (String) -> Unit,
     onCreatePlaylist: (String, List<String>) -> Unit,
@@ -59,6 +63,8 @@ internal fun HoshiMusicApp(
     onAddSongToPlaylist: (String, String) -> Unit,
     onAddSongsToPlaylist: (String, List<String>) -> Unit = { _, _ -> },
     onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
+    onChangePlaylistBackground: (String) -> Unit = {},
+    onResetPlaylistBackground: (String) -> Unit = {},
     onRemoveSongFromPlaylist: (String, String) -> Unit,
     onImportPlaylist: () -> Unit,
     onExportPlaylist: (LocalPlaylist) -> Unit,
@@ -68,7 +74,6 @@ internal fun HoshiMusicApp(
     onSetLyricPriority: (LyricSourcePriority) -> Unit,
     onSetGaplessEnabled: (Boolean) -> Unit,
     onSetNormalizationEnabled: (Boolean) -> Unit,
-    onSetDynamicColorEnabled: (Boolean) -> Unit,
     onSetAppTheme: (Int) -> Unit,
     onSetRomanizationEnabled: (Boolean) -> Unit,
     onSetTranslationMode: (Boolean) -> Unit,
@@ -114,7 +119,11 @@ internal fun HoshiMusicApp(
     val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var activeMainScreen by rememberSaveable { mutableStateOf(MainScreen.Home) }
+    var activePlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
+    var playlistReturnScreen by rememberSaveable { mutableStateOf<MainScreen?>(null) }
     val songListState = rememberLazyListState()
+    val homeListState = rememberLazyListState()
+    val playlistDetailListState = rememberLazyListState()
     var isMiniPlayerDismissed by remember { mutableStateOf(false) }
     val aiTaggingEnabled by playbackViewModel.preferencesRef.aiTaggingEnabled.collectAsStateWithLifecycle(initialValue = true)
     val coroutineScope = rememberCoroutineScope()
@@ -200,6 +209,7 @@ internal fun HoshiMusicApp(
                             hasAudioPermission = hasAudioPermission,
                             onRequestPermission = onRequestPermission,
                             libraryState = libraryState,
+                            searchState = searchState,
                             playbackState = playbackState,
                             playbackViewModel = playbackViewModel,
                             hasBluetoothPermission = hasBluetoothPermission,
@@ -208,12 +218,33 @@ internal fun HoshiMusicApp(
                             animatedVisibilityScope = animatedVisibilityScope,
                             activeMainScreen = activeMainScreen,
                             onActiveMainScreenChange = { activeMainScreen = it },
+                            homeListState = homeListState,
+                            playlistDetailListState = playlistDetailListState,
+                            activePlaylistId = activePlaylistId,
+                            onOpenPlaylist = { playlistId ->
+                                if (activePlaylistId != playlistId) {
+                                    coroutineScope.launch { playlistDetailListState.scrollToItem(0) }
+                                }
+                                playlistReturnScreen = activeMainScreen
+                                activePlaylistId = playlistId
+                                activeMainScreen = MainScreen.Library
+                            },
+                            onClosePlaylist = {
+                                activePlaylistId = null
+                                playlistReturnScreen?.let { returnScreen ->
+                                    activeMainScreen = returnScreen
+                                    playlistReturnScreen = null
+                                }
+                            },
                             songListState = songListState,
                             isMiniPlayerDismissed = isMiniPlayerDismissed,
                             onDismissMiniPlayer = { isMiniPlayerDismissed = true },
                             onOpenPlayer = { showPlayer = true },
                             onRefresh = onRefresh,
                             onQueryChange = onQueryChange,
+                            onSearchScopeChange = onSearchScopeChange,
+                            onRecordSearchHistory = onRecordSearchHistory,
+                            onClearSearchHistory = onClearSearchHistory,
                             onToggleFavorite = onToggleFavorite,
                             onToggleHiddenFolder = onToggleHiddenFolder,
                             onCreatePlaylist = onCreatePlaylist,
@@ -221,6 +252,8 @@ internal fun HoshiMusicApp(
                             onAddSongToPlaylist = onAddSongToPlaylist,
                             onAddSongsToPlaylist = onAddSongsToPlaylist,
                             onRenamePlaylist = onRenamePlaylist,
+                            onChangePlaylistBackground = onChangePlaylistBackground,
+                            onResetPlaylistBackground = onResetPlaylistBackground,
                             onRemoveSongFromPlaylist = onRemoveSongFromPlaylist,
                             onImportPlaylist = onImportPlaylist,
                             onExportPlaylist = onExportPlaylist,
@@ -228,7 +261,6 @@ internal fun HoshiMusicApp(
                             onSetLyricPriority = onSetLyricPriority,
                             onSetGaplessEnabled = onSetGaplessEnabled,
                             onSetNormalizationEnabled = onSetNormalizationEnabled,
-                            onSetDynamicColorEnabled = onSetDynamicColorEnabled,
                             onSetAppTheme = onSetAppTheme,
                             onSetRomanizationEnabled = onSetRomanizationEnabled,
                             onSetTranslationMode = onSetTranslationMode,
@@ -317,6 +349,7 @@ private fun LibraryHome(
     hasAudioPermission: Boolean,
     onRequestPermission: () -> Unit,
     libraryState: LibraryUiState,
+    searchState: SearchUiState,
     playbackState: PlaybackUiState,
     playbackViewModel: PlaybackViewModel,
     hasBluetoothPermission: Boolean,
@@ -325,12 +358,20 @@ private fun LibraryHome(
     animatedVisibilityScope: AnimatedVisibilityScope,
     activeMainScreen: MainScreen,
     onActiveMainScreenChange: (MainScreen) -> Unit,
+    activePlaylistId: String?,
+    onOpenPlaylist: (String) -> Unit,
+    onClosePlaylist: () -> Unit,
     songListState: androidx.compose.foundation.lazy.LazyListState,
+    homeListState: androidx.compose.foundation.lazy.LazyListState,
+    playlistDetailListState: androidx.compose.foundation.lazy.LazyListState,
     isMiniPlayerDismissed: Boolean,
     onDismissMiniPlayer: () -> Unit,
     onOpenPlayer: () -> Unit,
     onRefresh: () -> Unit,
     onQueryChange: (String) -> Unit,
+    onSearchScopeChange: (SearchScopeFilter) -> Unit = {},
+    onRecordSearchHistory: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
     onToggleFavorite: (String) -> Unit,
     onToggleHiddenFolder: (String) -> Unit,
     onCreatePlaylist: (String, List<String>) -> Unit,
@@ -338,6 +379,8 @@ private fun LibraryHome(
     onAddSongToPlaylist: (String, String) -> Unit,
     onAddSongsToPlaylist: (String, List<String>) -> Unit = { _, _ -> },
     onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
+    onChangePlaylistBackground: (String) -> Unit = {},
+    onResetPlaylistBackground: (String) -> Unit = {},
     onRemoveSongFromPlaylist: (String, String) -> Unit,
     onImportPlaylist: () -> Unit,
     onExportPlaylist: (LocalPlaylist) -> Unit,
@@ -345,7 +388,6 @@ private fun LibraryHome(
     onSetLyricPriority: (LyricSourcePriority) -> Unit,
     onSetGaplessEnabled: (Boolean) -> Unit,
     onSetNormalizationEnabled: (Boolean) -> Unit,
-    onSetDynamicColorEnabled: (Boolean) -> Unit,
     onSetAppTheme: (Int) -> Unit,
     onSetRomanizationEnabled: (Boolean) -> Unit,
     onSetTranslationMode: (Boolean) -> Unit,
@@ -393,22 +435,22 @@ private fun LibraryHome(
     var actionSong by remember { mutableStateOf<Song?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var seededPlaylistSong by remember { mutableStateOf<Song?>(null) }
-    var detailPlaylistId by remember { mutableStateOf<String?>(null) }
 
     val closeSearch = {
         showSearch = false
-        if (libraryState.query.isNotEmpty()) {
-            onQueryChange("")
+    }
+
+    LaunchedEffect(showSearch) {
+        if (!showSearch && (searchState.query.isNotEmpty() || searchState.scope != SearchScopeFilter.All)) {
+            kotlinx.coroutines.delay(220)
+            if (searchState.query.isNotEmpty()) onQueryChange("")
+            if (searchState.scope != SearchScopeFilter.All) onSearchScopeChange(SearchScopeFilter.All)
         }
     }
 
     // [V31]: Improved Back Navigation logic to prevent accidental app exit.
-    // 1. If search is open, close it.
-    BackHandler(enabled = showSearch) {
-        closeSearch()
-    }
-
-    // 2. If not on Home tab, go back to previous logical screen.
+    // SearchContent owns its own BackHandler inside AnimatedVisibility so it takes precedence over nested screens.
+    // If not on Home tab, go back to previous logical screen.
     BackHandler(enabled = !showSearch && activeMainScreen != MainScreen.Home) {
         when (activeMainScreen) {
             MainScreen.TranslationWorkbench -> onActiveMainScreenChange(MainScreen.Settings)
@@ -417,7 +459,10 @@ private fun LibraryHome(
         }
     }
 
-    val hideBars = activeMainScreen == MainScreen.TranslationWorkbench
+    val isPlaylistDetailOpen = activeMainScreen == MainScreen.Library &&
+        activePlaylistId != null &&
+        libraryState.playlists.any { it.id == activePlaylistId }
+    val hideBars = activeMainScreen == MainScreen.TranslationWorkbench || isPlaylistDetailOpen
     val isMiniPlayerVisible = playbackState.mediaId != null && !isMiniPlayerDismissed
     val isLowDevice = LocalLowDeviceMode.current
 
@@ -505,9 +550,10 @@ private fun LibraryHome(
                     MainScreen.Home -> {
                         HomeContent(
                             libraryState = libraryState,
+                            listState = homeListState,
                             onSearchClick = { showSearch = true },
                             onPlaySongs = onPlaySongs,
-                            onOpenPlaylist = { detailPlaylistId = it; onActiveMainScreenChange(MainScreen.Library) },
+                            onOpenPlaylist = onOpenPlaylist,
                             onToggleFavorite = onToggleFavorite,
                             onOpenLibrary = { onActiveMainScreenChange(MainScreen.Library) },
                             bottomContentPadding = if (isMiniPlayerVisible) 120.dp else 32.dp
@@ -523,6 +569,7 @@ private fun LibraryHome(
                             sharedTransitionScope = sharedTransitionScope,
                             animatedVisibilityScope = animatedVisibilityScope,
                             songListState = songListState,
+                            playlistDetailListState = playlistDetailListState,
                             onPlaySongs = onPlaySongs,
                             onToggleFavorite = onToggleFavorite,
                             onAddToQueue = onAddToQueue,
@@ -530,14 +577,18 @@ private fun LibraryHome(
                             onToggleHiddenFolder = onToggleHiddenFolder,
                             onCreatePlaylist = { seededPlaylistSong = null; showCreatePlaylist = true },
                             onImportPlaylist = onImportPlaylist,
-                            onOpenPlaylist = { detailPlaylistId = it.id },
+                            onOpenPlaylist = { onOpenPlaylist(it.id) },
                             onExportPlaylist = onExportPlaylist,
                             onDeletePlaylist = onDeletePlaylist,
                             onDeleteSavedQueue = onDeleteSavedQueue,
+                            onAddSongsToPlaylist = onAddSongsToPlaylist,
+                            onRenamePlaylist = onRenamePlaylist,
+                            onChangePlaylistBackground = onChangePlaylistBackground,
+                            onResetPlaylistBackground = onResetPlaylistBackground,
                             onRemoveSongFromPlaylist = onRemoveSongFromPlaylist,
                             playbackMediaId = playbackState.mediaId,
-                            externalPlaylistId = detailPlaylistId,
-                            onConsumeExternalPlaylist = { detailPlaylistId = null }
+                            activePlaylistId = activePlaylistId,
+                            onClosePlaylist = onClosePlaylist
                         )
                     }
                     MainScreen.Settings -> {
@@ -550,8 +601,6 @@ private fun LibraryHome(
                             onToggleGapless = onSetGaplessEnabled,
                             normalizationEnabled = playbackState.normalizationEnabled,
                             onToggleNormalization = onSetNormalizationEnabled,
-                            dynamicColorEnabled = playbackState.dynamicColorEnabled,
-                            onToggleDynamicColor = onSetDynamicColorEnabled,
                             appTheme = playbackState.appTheme,
                             onSetAppTheme = onSetAppTheme,
                             romanizationEnabled = playbackState.romanizationEnabled,
@@ -664,12 +713,16 @@ private fun LibraryHome(
             }
         ) {
             SearchContent(
-                query = libraryState.query,
+                searchState = searchState,
+                isLoading = libraryState.isLoading,
+                scanResult = libraryState.scanResult,
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = this@AnimatedVisibility,
                 onQueryChange = onQueryChange,
+                onScopeChange = onSearchScopeChange,
+                onRecordSearchHistory = onRecordSearchHistory,
+                onClearSearchHistory = onClearSearchHistory,
                 onClose = closeSearch,
-                filteredSongs = libraryState.filteredSongs,
                 favoriteIds = libraryState.favoriteIds,
                 currentMediaId = playbackState.mediaId,
                 onPlaySongs = onPlaySongs,

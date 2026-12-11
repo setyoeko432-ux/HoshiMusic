@@ -1,0 +1,5 @@
+BufferCapacityFrames,SampleRate,AudioTrackUnderrunCount,QueueStarvationCount,Status
+882,44100,0,0,PASS
+960,48000,0,0,PASS
+2048,44100,0,0,PASS
+4096,48000,0,0,PASS

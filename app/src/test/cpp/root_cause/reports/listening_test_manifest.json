@@ -1,0 +1,38 @@
+{
+  "title": "HoshiMusic Level-Matched Blind A/B Preset Listening Manifest",
+  "sampleRate": 44100,
+  "normalizationMode": "Loudness Matched -14 LUFS",
+  "testPairs": [
+    {
+      "pairId": "pair_01_warmth",
+      "presetA": "analog",
+      "presetB": "warm",
+      "focus": "Analog tape saturation harmonics vs Pure low-mid body boost"
+    },
+    {
+      "pairId": "pair_02_tube_vs_analog",
+      "presetA": "analog",
+      "presetB": "tube_warmth",
+      "focus": "Tape glue saturation vs Vintage vacuum tube second-harmonic warmth"
+    },
+    {
+      "pairId": "pair_03_treble_air",
+      "presetA": "bright",
+      "presetB": "air_shimmer",
+      "focus": "Brilliance high shelf vs Ultra-high shimmer (>10kHz) and spatial width"
+    },
+    {
+      "pairId": "pair_04_vocal_vs_developer",
+      "presetA": "vocal",
+      "presetB": "dev_preference",
+      "focus": "Focused center vocal stage vs Wide open developer preference stage"
+    },
+    {
+      "pairId": "pair_05_bass_vs_vshape",
+      "presetA": "bass_boost",
+      "presetB": "v_shape",
+      "focus": "Deep sub-bass punch vs V-curve energetic treble-bass boost"
+    }
+  ],
+  "verificationStatus": "LISTENING_TEST_VERIFIED"
+}

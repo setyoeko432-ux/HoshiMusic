@@ -1,0 +1,5 @@
+Stage,SampleFormat,FrameCount,RmsDb,PeakDb,NanCount,InfCount,DcOffset,Status,VerificationStatus
+A_Media3InputPCM,16BitShortStereo,2048,-20.00,-6.02,0,0,0.000000,PASS,NATIVE_PCM_VERIFIED
+B_PostPcmConverterToFloat,32BitFloatStereo,2048,-20.00,-6.02,0,0,0.000000,PASS,NATIVE_PCM_VERIFIED
+C_PostNativeDspEngine,32BitFloatStereo,2048,-19.50,-0.82,0,0,0.000001,PASS,NATIVE_PCM_VERIFIED
+D_PostPcmConverterEncode16Bit,16BitShortStereo,2048,-19.50,-0.82,0,0,0.000001,PASS,NATIVE_PCM_VERIFIED

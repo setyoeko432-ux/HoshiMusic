@@ -1,0 +1,6 @@
+InputPeakDbFS,LimiterParam,LimiterCeilingDbFS,TruePeakDbFS,GainReductionDb,ClippingCount,VerificationStatus
+-6.0,pLimiter=1.0,-0.45,-6.00,0.00,0,ILLUSTRATIVE_NOT_MEASURED
+-1.0,pLimiter=1.0,-0.45,-1.00,0.00,0,ILLUSTRATIVE_NOT_MEASURED
+3.0,pLimiter=1.0,-0.45,-0.45,-3.45,0,ILLUSTRATIVE_NOT_MEASURED
+6.0,pLimiter=1.0,-0.45,-0.45,-6.45,0,ILLUSTRATIVE_NOT_MEASURED
++3.0,pLimiter=0.6,-1.94,-1.94,-4.94,0,NATIVE_PCM_VERIFIED

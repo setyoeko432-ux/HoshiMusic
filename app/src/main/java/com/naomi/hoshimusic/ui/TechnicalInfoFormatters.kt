@@ -1,6 +1,7 @@
 package com.naomi.hoshimusic.ui
 
 import com.naomi.hoshimusic.playback.route.RouteType
+import kotlin.math.roundToInt
 
 internal object TechnicalInfoFormatters {
 
@@ -12,22 +13,28 @@ internal object TechnicalInfoFormatters {
      */
     private val GENERIC_TOKENS = setOf(
         "audio", "output", "device", "android", "unknown", "default",
-        "wired", "accessory", "usb", "dac", "line", "analog", "dongle",
+        "wired", "accessory", "usb", "usbc", "dac", "line", "analog", "dongle",
         "headset", "headphones", "headphone", "earphone", "earphones",
-        "handset", "bt", "bluetooth", "ble", "speaker", "loudspeaker", "internal"
+        "handset", "bt", "bluetooth", "ble", "speaker", "loudspeaker", "internal",
+        "hdmi", "cast"
     )
 
     private val WHITESPACE = Regex("\\s+")
     private val BLUETOOTH_WORD = Regex("\\bBluetooth\\b", RegexOption.IGNORE_CASE)
+    private val USB_C_WORD = Regex("\\bUSB-C\\b", RegexOption.IGNORE_CASE)
     private val USB_WORD = Regex("\\bUSB\\b", RegexOption.IGNORE_CASE)
     private val DAC_WORD = Regex("\\bDAC\\b", RegexOption.IGNORE_CASE)
+    private val SEPARATOR_HYPHEN = Regex("\\s+-\\s+|^-+|-+$")
 
     private fun routeFallback(routeType: RouteType, original: String): String = when (routeType) {
         RouteType.HEADPHONES -> "Jack 3.5mm"
         RouteType.SPEAKER -> "Speaker Internal"
         RouteType.BLUETOOTH -> "Perangkat Bluetooth"
         RouteType.USB -> "External DAC"
-        else -> original
+        RouteType.HDMI -> "HDMI"
+        RouteType.WATCH -> "Jam Tangan"
+        RouteType.CAST -> "Cast"
+        else -> original.ifBlank { "Perangkat Audio" }
     }
 
     fun cleanDeviceName(name: String, routeType: RouteType): String {
@@ -36,64 +43,62 @@ internal object TechnicalInfoFormatters {
         if (routeType == RouteType.BLUETOOTH) {
             cleaned = cleaned.replace(BLUETOOTH_WORD, "")
         } else if (routeType == RouteType.USB) {
-            cleaned = cleaned.replace(USB_WORD, "")
+            cleaned = cleaned.replace(USB_C_WORD, "")
+                .replace(USB_WORD, "")
                 .replace(DAC_WORD, "")
         }
 
-        // Nama bawaan Android penuh separator ("Bluetooth - FiiO FW5",
-        // "WH-1000XM4 Bluetooth Audio"). Bullet dan titik dua jadi spasi,
-        // hyphen dihapus supaya nomor model tetap satu token, lalu spasi dirapikan
+        // Pertahankan hyphen di nomor model ("WH-1000XM4", "HD-600"),
+        // hanya buang bullet, titik dua, atau hyphen pemisah antar kata.
         cleaned = cleaned.replace("•", " ")
             .replace(":", " ")
-            .replace("-", "")
+            .replace(SEPARATOR_HYPHEN, " ")
             .replace(WHITESPACE, " ")
             .trim()
 
-        // Kalau tidak ada satu pun kata yang khas, device tidak terbaca
-        // ("USB Audio" -> "Audio", "Internal Speaker" -> tidak ada). Pakai label route.
-        val hasIdentifiableWord = cleaned.split(' ')
-            .any { it.isNotBlank() && it.lowercase() !in GENERIC_TOKENS }
+        val tokens = cleaned.split(' ').filter { it.isNotBlank() }.toMutableList()
+        val hasIdentifiableWord = tokens.any { it.lowercase() !in GENERIC_TOKENS }
         if (!hasIdentifiableWord) return routeFallback(routeType, name)
 
-        // Buang kata generik di depan selama masih menyisakan isi.
-        while (true) {
-            val firstSpace = cleaned.indexOf(' ')
-            val head = if (firstSpace == -1) cleaned else cleaned.substring(0, firstSpace)
-            val tail = if (firstSpace == -1) "" else cleaned.substring(firstSpace + 1).trim()
-            if (head.lowercase() !in GENERIC_TOKENS || tail.isEmpty()) break
-            cleaned = tail
+        while (tokens.size > 1 && tokens.first().lowercase() in GENERIC_TOKENS) {
+            tokens.removeAt(0)
+        }
+        while (tokens.size > 1 && tokens.last().lowercase() in GENERIC_TOKENS) {
+            tokens.removeAt(tokens.lastIndex)
         }
 
-        return when {
-            routeType == RouteType.HEADPHONES -> cleaned.ifBlank { "Jack 3.5mm" }
-            routeType == RouteType.SPEAKER -> cleaned.ifBlank { "Speaker Internal" }
-            routeType == RouteType.BLUETOOTH -> cleaned.ifBlank { "Perangkat Bluetooth" }
-            routeType == RouteType.USB -> cleaned.ifBlank { "External DAC" }
-            else -> cleaned.ifBlank { name }
-        }
+        val result = tokens.joinToString(" ").trim()
+        return result.ifBlank { routeFallback(routeType, name) }
     }
 
     fun formatKhz(hz: Int): String {
         if (hz <= 0) return "Belum tersedia"
-        val khz = hz / 1000f
-        val formatted = if (khz % 1 == 0f) khz.toInt().toString() else khz.toString().replace(".", ",")
+        val khzTenths = (hz / 100f).roundToInt()
+        val formatted = if (khzTenths % 10 == 0) {
+            (khzTenths / 10).toString()
+        } else {
+            val whole = khzTenths / 10
+            val frac = khzTenths % 10
+            "$whole,$frac"
+        }
         return "$formatted kHz"
     }
 
     fun formatResolution(bitDepth: Int, sampleRate: Int): String {
-        val bitStr = if (bitDepth > 0) "$bitDepth-bit" else "Belum tersedia"
-        val khzStr = if (sampleRate > 0) formatKhz(sampleRate) else "Belum tersedia"
-        
-        return if (bitDepth > 0 && sampleRate > 0) "$bitStr / $khzStr" 
-        else if (bitDepth > 0) bitStr 
-        else khzStr
+        val bitStr = if (bitDepth > 0) "$bitDepth-bit" else ""
+        val khzStr = if (sampleRate > 0) formatKhz(sampleRate) else ""
+
+        return when {
+            bitStr.isNotEmpty() && khzStr.isNotEmpty() -> "$bitStr / $khzStr"
+            bitStr.isNotEmpty() -> bitStr
+            khzStr.isNotEmpty() -> khzStr
+            else -> "Belum tersedia"
+        }
     }
 
     fun formatBitrate(bitrate: Int): String {
         return if (bitrate > 0) {
-            val value = if (bitrate >= 1000) bitrate / 1000 else bitrate
-            val unit = if (bitrate >= 1000) "kbps" else "bps"
-            "$value $unit"
+            if (bitrate >= 1000) "${(bitrate + 500) / 1000} kbps" else "$bitrate bps"
         } else "Belum tersedia"
     }
 
@@ -103,15 +108,29 @@ internal object TechnicalInfoFormatters {
             RouteType.USB -> "USB"
             RouteType.HEADPHONES -> "Kabel (Jack)"
             RouteType.SPEAKER -> "Internal"
+            RouteType.HDMI -> "HDMI"
+            RouteType.WATCH -> "Jam Tangan"
+            RouteType.CAST -> "Cast"
             else -> "Tidak diketahui"
         }
     }
 
     fun formatMime(mime: String): String {
-        if (mime.isBlank() || mime.equals("unknown", ignoreCase = true)) return "DATA"
-        if (mime.equals("audio/*", ignoreCase = true)) return "AUDIO"
-        val sub = mime.substringAfterLast("/").trim()
-        if (sub.isBlank() || sub == "*") return "DATA"
-        return sub.uppercase()
+        val baseMime = mime.substringBefore(";").trim()
+        if (baseMime.isBlank() || baseMime.equals("unknown", ignoreCase = true)) return "DATA"
+        if (baseMime.equals("audio/*", ignoreCase = true)) return "AUDIO"
+        val rawSub = baseMime.substringAfterLast("/").trim()
+        if (rawSub.isBlank() || rawSub == "*") return "DATA"
+        val normalized = rawSub
+            .removePrefix("x-")
+            .removePrefix("X-")
+            .removePrefix("vnd.")
+            .removePrefix("VND.")
+            .uppercase()
+        return when (normalized) {
+            "MPEG" -> "MP3"
+            "MP4" -> "AAC/M4A"
+            else -> normalized.ifBlank { "DATA" }
+        }
     }
 }

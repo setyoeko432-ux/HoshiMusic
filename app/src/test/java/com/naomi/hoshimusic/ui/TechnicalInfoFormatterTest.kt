@@ -8,7 +8,7 @@ class TechnicalInfoFormatterTest {
 
     @Test
     fun testCleanDeviceName_Bluetooth() {
-        assertEquals("Sony WH1000XM4 Audio", TechnicalInfoFormatters.cleanDeviceName("Sony WH-1000XM4 Bluetooth Audio", RouteType.BLUETOOTH))
+        assertEquals("Sony WH-1000XM4", TechnicalInfoFormatters.cleanDeviceName("Sony WH-1000XM4 Bluetooth Audio", RouteType.BLUETOOTH))
         assertEquals("FiiO FW5", TechnicalInfoFormatters.cleanDeviceName("Bluetooth • FiiO FW5", RouteType.BLUETOOTH))
         assertEquals("Perangkat Bluetooth", TechnicalInfoFormatters.cleanDeviceName("Bluetooth", RouteType.BLUETOOTH))
     }

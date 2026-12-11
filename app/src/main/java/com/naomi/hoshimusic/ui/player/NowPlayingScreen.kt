@@ -15,9 +15,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -351,36 +354,61 @@ internal fun NowPlayingScreen(
 
     if (activeSheet != null && (!isLandscape || activeSheet != PlayerSheet.Queue)) {
         val screenHeight = configuration.screenHeightDp.dp
+        val isInfoSheet = activeSheet == PlayerSheet.Info
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = isInfoSheet)
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
+            sheetState = sheetState,
             containerColor = Color.Transparent,
             dragHandle = null,
-            scrimColor = Color.Transparent,
+            scrimColor = if (isInfoSheet) Color.Black.copy(alpha = 0.45f) else Color.Transparent,
             tonalElevation = 0.dp
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = screenHeight * 0.85f)
-                    .displayCutoutPadding()
-                    .navigationBarsPadding(), // [9b] Padding navigasi di level Surface
-                color = Color.Black.copy(alpha = 0.45f), // HUD style: sedikit lebih pekat untuk kontras teks putih
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) // [9a] Sudut membulat modern
+                    .heightIn(max = screenHeight * 0.88f),
+                color = if (isInfoSheet) MaterialTheme.colorScheme.surfaceContainerLow else Color.Black.copy(alpha = 0.45f),
+                contentColor = if (isInfoSheet) MaterialTheme.colorScheme.onSurface else Color.White,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             ) {
-                when (activeSheet) {
-                    PlayerSheet.Queue -> QueueSheet(entries = queueEntries, currentIndex = state.currentQueueIndex, onSelect = onSeekToQueueItem)
-                    PlayerSheet.Speed -> SpeedSheet(state.playbackSpeed, onSetPlaybackSpeed)
-                    PlayerSheet.Info -> currentSong?.let { song ->
-                        val telemetry by viewModel.dspTelemetryFlow.collectAsStateWithLifecycle()
-                        TechnicalInfoSheet(
-                            song = song,
-                            signalPath = state.signalPath,
-                            routeType = state.audioRoute.type,
-                            dspTelemetry = telemetry,
-                            onClose = { activeSheet = null }
-                        )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .displayCutoutPadding()
+                        .navigationBarsPadding()
+                ) {
+                    when (activeSheet) {
+                        PlayerSheet.Queue -> QueueSheet(entries = queueEntries, currentIndex = state.currentQueueIndex, onSelect = onSeekToQueueItem)
+                        PlayerSheet.Speed -> SpeedSheet(state.playbackSpeed, onSetPlaybackSpeed)
+                        PlayerSheet.Info -> {
+                            val song = currentSong
+                            if (song != null) {
+                                val telemetry by viewModel.dspTelemetryFlow.collectAsStateWithLifecycle()
+                                TechnicalInfoSheet(
+                                    song = song,
+                                    signalPath = state.signalPath,
+                                    routeType = state.audioRoute.type,
+                                    dspTelemetry = telemetry,
+                                    onClose = { activeSheet = null }
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Tidak ada lagu yang sedang diputar.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        null -> {}
                     }
-                    null -> {}
                 }
             }
         }

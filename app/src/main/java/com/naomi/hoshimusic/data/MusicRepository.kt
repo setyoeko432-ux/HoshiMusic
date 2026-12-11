@@ -14,6 +14,7 @@ import com.naomi.hoshimusic.worker.MetadataWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import androidx.room.withTransaction
@@ -27,7 +28,7 @@ class MusicRepository(private val context: Context) {
 
     val allSongs: Flow<List<Song>> = musicDao.getAllSongs().map { entities ->
         entities.map(MediaMapper::mapToDomain)
-    }
+    }.flowOn(Dispatchers.Default)
 
     suspend fun loadSongs(): LibraryScanResult = withContext(Dispatchers.IO) {
         if (!hasAudioPermission()) return@withContext LibraryScanResult.PermissionRequired

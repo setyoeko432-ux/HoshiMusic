@@ -31,7 +31,6 @@ internal class PreferenceCoordinator(
                 preferences.lyricSourcePriority,
                 preferences.gaplessEnabled,
                 preferences.normalizationEnabled,
-                preferences.dynamicColorEnabled,
                 preferences.appTheme,
                 preferences.romanizationEnabled,
                 preferences.landscapeDualPaneEnabled,
@@ -61,31 +60,30 @@ internal class PreferenceCoordinator(
                 val lPrio = v[0] as LyricSourcePriority
                 val gapless = v[1] as Boolean
                 val norm = v[2] as Boolean
-                val dynColor = v[3] as Boolean
-                val theme = v[4] as Int
-                val rom = v[5] as Boolean
-                val dual = v[6] as Boolean
-                val dspE = v[7] as Boolean
-                val peqE = v[8] as Boolean
-                val dspP = v[9] as String
+                val theme = v[3] as Int
+                val rom = v[4] as Boolean
+                val dual = v[5] as Boolean
+                val dspE = v[6] as Boolean
+                val peqE = v[7] as Boolean
+                val dspP = v[8] as String
                 @Suppress("UNCHECKED_CAST")
-                val dspC = v[10] as List<CustomDspPreset>
-                val btA = v[11] as Boolean
-                val btM = v[12] as Int
-                val amb = v[13] as Boolean
-                val pre = v[14] as Float
-                val spatialEnabled = v[15] as Boolean
-                val spatialPreset = v[16] as Int
+                val dspC = v[9] as List<CustomDspPreset>
+                val btA = v[10] as Boolean
+                val btM = v[11] as Int
+                val amb = v[12] as Boolean
+                val pre = v[13] as Float
+                val spatialEnabled = v[14] as Boolean
+                val spatialPreset = v[15] as Int
                 @Suppress("UNCHECKED_CAST")
-                val peqs = v[17] as List<PeqProfile>
-                val peqA = v[18] as String
+                val peqs = v[16] as List<PeqProfile>
+                val peqA = v[17] as String
                 @Suppress("UNCHECKED_CAST")
-                val routes = v[19] as Map<String, String>
-                val trans = v[20] as Boolean
-                val skip = v[21] as Boolean
-                val boutique = v[22] as Boolean
-                val lowLatency = v[23] as Boolean
-                val lowDeviceFeature = v[24] as Boolean
+                val routes = v[18] as Map<String, String>
+                val trans = v[19] as Boolean
+                val skip = v[20] as Boolean
+                val boutique = v[21] as Boolean
+                val lowLatency = v[22] as Boolean
+                val lowDeviceFeature = v[23] as Boolean
 
                 val oldState = mutableUiState.value
                 val normalizationChanged = oldState.normalizationEnabled != norm
@@ -110,7 +108,6 @@ internal class PreferenceCoordinator(
                         lyricPriority = lPrio,
                         gaplessEnabled = gapless,
                         normalizationEnabled = norm,
-                        dynamicColorEnabled = dynColor,
                         appTheme = theme,
                         romanizationEnabled = rom,
                         landscapeDualPaneEnabled = dual,
@@ -155,7 +152,6 @@ internal class PreferenceCoordinator(
     fun setLyricPriority(p: LyricSourcePriority) = scope.launch { preferences.setLyricSourcePriority(p) }
     fun setGaplessEnabled(e: Boolean) = scope.launch { preferences.setGaplessEnabled(e) }
     fun setNormalizationEnabled(e: Boolean) = scope.launch { preferences.setNormalizationEnabled(e); onApplyOutputVolume() }
-    fun setDynamicColorEnabled(e: Boolean) = scope.launch { preferences.setDynamicColorEnabled(e) }
     fun setAppTheme(t: Int) = scope.launch { preferences.setAppTheme(t) }
     fun setRomanizationEnabled(e: Boolean) = scope.launch { 
         if (e) {

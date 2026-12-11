@@ -17,7 +17,6 @@ internal object PreferenceKeys {
     val LyricPriority = intPreferencesKey("lyric_priority")
     val GaplessEnabled = booleanPreferencesKey("gapless_enabled")
     val NormalizationEnabled = booleanPreferencesKey("normalization_enabled")
-    val DynamicColorEnabled = booleanPreferencesKey("dynamic_color_enabled")
     val FilterShortTracks = booleanPreferencesKey("filter_short_tracks")
     val AppTheme = intPreferencesKey("app_theme")
     val RomanizationEnabled = booleanPreferencesKey("romanization_enabled")

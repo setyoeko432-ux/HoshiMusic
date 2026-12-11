@@ -296,6 +296,8 @@ class HoshiDspProcessor : BaseAudioProcessor() {
     @Volatile
     private var dspUserEnabled: Boolean = false
 
+    val hasActiveDspFeature: Boolean get() = dspUserEnabled
+
     private fun updateDspUserEnabledLocked() {
         dspUserEnabled = desiredConfig.enabled ||
             desiredConfig.adaptiveDspEnabled ||
@@ -609,6 +611,7 @@ class HoshiDspProcessor : BaseAudioProcessor() {
 
         val soft = DspTelemetry(
             totalFramesProcessed = fallbackFrameCounter,
+            sampleRate = inputSampleRate,
             nativeInitialized = false,
             dominantBand = "SOFTWARE BYPASS"
         )
@@ -647,10 +650,10 @@ class HoshiDspProcessor : BaseAudioProcessor() {
                 2 -> 1.20f
                 else -> 1.00f
             }
-            effective[DspPresets.IDX_WIDTH] =
-                (effective[DspPresets.IDX_WIDTH] * widthAdj).coerceIn(0f, 2.0f)
-            effective[DspPresets.IDX_CROSSFEED] =
-                (effective[DspPresets.IDX_CROSSFEED] * crossfeedAdj).coerceIn(0f, 1.5f)
+            val baseWidth = effective[DspPresets.IDX_WIDTH].let { if (it <= 0.001f) 1.0f else it }
+            val baseCrossfeed = effective[DspPresets.IDX_CROSSFEED].let { if (it <= 0.001f) 1.0f else it }
+            effective[DspPresets.IDX_WIDTH] = (baseWidth * widthAdj).coerceIn(0f, 2.0f)
+            effective[DspPresets.IDX_CROSSFEED] = (baseCrossfeed * crossfeedAdj).coerceIn(0f, 1.5f)
         }
         return effective
     }

@@ -112,7 +112,7 @@ class MusicPlaybackService : MediaSessionService() {
         val isActuallyProcessing = dsp?.isActuallyProcessing ?: false
         val status = when {
             !HoshiDspProcessor.libraryLoaded -> AudioPathStatus.DSP_ERROR
-            dsp == null || currentBypassEnabled || dsp.boutiqueBypassActive -> AudioPathStatus.DSP_BYPASS
+            dsp == null || currentBypassEnabled || dsp.boutiqueBypassActive || !dsp.hasActiveDspFeature -> AudioPathStatus.DSP_BYPASS
             isActuallyProcessing -> AudioPathStatus.DSP_ACTIVE
             // [V26]: Processor ada tapi belum memproses (nonaktif oleh pengguna,
             // atau sedang nego format). Laporkan ATTACHED supaya sinyal UI tetap
@@ -412,28 +412,20 @@ class MusicPlaybackService : MediaSessionService() {
             }
         }
 
-        // [P2]: Monitor Spatial Audio preferences for Spatializer / Crossfeed coordination
-        serviceScope.launch {
-            kotlinx.coroutines.flow.combine(
-                preferences.spatialAudioEnabled,
-                preferences.spatialAudioPreset
-            ) { enabled, preset -> enabled to preset }
-                .distinctUntilChanged()
-                .collect { (enabled, preset) ->
-                    spatializerManager.updateSpatialAudioConfig(enabled, preset)
-                }
-        }
-
+        // [P2]: Monitor Spatial Audio preferences & Spatializer hardware state sequentially
         serviceScope.launch {
             kotlinx.coroutines.flow.combine(
                 preferences.spatialAudioEnabled,
                 preferences.spatialAudioPreset,
                 spatializerManager.state
             ) { appEnabled, preset, spatState ->
-                Triple(appEnabled, preset, spatState.isEnabled && !spatState.isFallbackToCrossfeed)
+                Triple(appEnabled, preset, spatState.isSupportedByDevice to spatState.canBeSpatialized)
             }
                 .distinctUntilChanged()
-                .collect { (appEnabled, preset, usePlatformSpatializer) ->
+                .collect { (appEnabled, preset, _) ->
+                    spatializerManager.updateSpatialAudioConfig(appEnabled, preset)
+                    val spatState = spatializerManager.state.value
+                    val usePlatformSpatializer = appEnabled && spatState.isEnabled && !spatState.isFallbackToCrossfeed
                     if (usePlatformSpatializer) {
                         // Platform Spatializer aktif -> matikan custom crossfeed DSP agar tidak double processing
                         dspProcessor?.setSpatialAudio(false, preset)

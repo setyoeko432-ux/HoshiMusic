@@ -16,12 +16,29 @@ internal object JsonSerializers {
         List(array.length()) { index ->
             val item = array.getJSONObject(index)
             val ids = item.optJSONArray("songIds") ?: JSONArray()
-            LocalPlaylist(item.optString("id"), item.optString("name", "Playlist"), List(ids.length()) { ids.getString(it) }.distinct(), item.optLong("createdAtMs", 0L))
+            val bg = item.optString("backgroundUri", "").ifBlank { null }
+            LocalPlaylist(
+                id = item.optString("id"),
+                name = item.optString("name", "Playlist"),
+                songIds = List(ids.length()) { ids.getString(it) }.distinct(),
+                createdAtMs = item.optLong("createdAtMs", 0L),
+                backgroundUri = bg,
+            )
         }
     }.getOrDefault(emptyList())
 
     fun encodePlaylists(items: List<LocalPlaylist>): String = JSONArray().apply {
-        items.forEach { p -> put(JSONObject().put("id", p.id).put("name", p.name).put("songIds", JSONArray(p.songIds)).put("createdAtMs", p.createdAtMs)) }
+        items.forEach { p ->
+            val obj = JSONObject()
+                .put("id", p.id)
+                .put("name", p.name)
+                .put("songIds", JSONArray(p.songIds))
+                .put("createdAtMs", p.createdAtMs)
+            if (!p.backgroundUri.isNullOrBlank()) {
+                obj.put("backgroundUri", p.backgroundUri)
+            }
+            put(obj)
+        }
     }.toString()
 
     fun decodeQueues(raw: String?): List<SavedQueue> = runCatching {

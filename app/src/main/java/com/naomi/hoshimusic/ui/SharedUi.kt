@@ -124,7 +124,7 @@ fun Artwork(
                     .precision(coil.size.Precision.INEXACT)
                     .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
                     .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                    .crossfade(300)
+                    .crossfade(if (highQuality) 250 else 0)
                     .apply {
                         if (thumbnailModel != null) {
                             placeholderMemoryCacheKey(thumbnailModel.toString())
@@ -177,7 +177,7 @@ fun Artwork(
                     .precision(coil.size.Precision.INEXACT)
                     .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
                     .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                    .crossfade(300)
+                    .crossfade(if (highQuality) 250 else 0)
                     .apply {
                         if (thumbnailModel != null) {
                             placeholderMemoryCacheKey(thumbnailModel.toString())

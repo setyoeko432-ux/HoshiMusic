@@ -178,6 +178,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
                     mutableUiState.update { it.copy(audioRoute = route, volumeGuardActive = if (route.isUsb) it.volumeGuardActive else false) }
                 }
                 wasUsbConnected = route.isUsb
+                syncState()
                 recallPresetForRoute(mutableUiState.value.routeProfiles)
             }
         }
@@ -267,8 +268,11 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     fun updateLibrary(songs: List<Song>) {
         knownSongs = songs.associateBy(Song::stableId)
         val activeId = mutableUiState.value.mediaId
-        if (activeId != null && activeId in knownSongs && mutableUiState.value.lyrics.sourceName == null) {
-            loadCurrentEnhancements(activeId)
+        if (activeId != null && activeId in knownSongs) {
+            syncState()
+            if (mutableUiState.value.lyrics.sourceName == null) {
+                loadCurrentEnhancements(activeId)
+            }
         }
     }
 
@@ -418,7 +422,6 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     fun setLyricPriority(p: LyricSourcePriority) = prefCoordinator.setLyricPriority(p)
     fun setGaplessEnabled(e: Boolean) = prefCoordinator.setGaplessEnabled(e)
     fun setNormalizationEnabled(e: Boolean) = prefCoordinator.setNormalizationEnabled(e)
-    fun setDynamicColorEnabled(e: Boolean) = prefCoordinator.setDynamicColorEnabled(e)
     fun setAppTheme(t: Int) = prefCoordinator.setAppTheme(t)
     fun setRomanizationEnabled(e: Boolean) = prefCoordinator.setRomanizationEnabled(e)
     fun setTranslationMode(e: Boolean) = prefCoordinator.setTranslationMode(e)

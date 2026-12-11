@@ -10,6 +10,7 @@ data class LocalPlaylist(
     val name: String,
     val songIds: List<String>,
     val createdAtMs: Long,
+    val backgroundUri: String? = null,
 )
 
 @Immutable
@@ -115,6 +116,9 @@ sealed interface LibraryScanResult {
     ) : LibraryScanResult
 
     data object PermissionRequired : LibraryScanResult
+    data object FolderNotConfigured : LibraryScanResult
+    data object Empty : LibraryScanResult
+    data object FolderUnreachable : LibraryScanResult
 
     data class Error(val message: String) : LibraryScanResult
 }

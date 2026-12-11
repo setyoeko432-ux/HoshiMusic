@@ -1,0 +1,7 @@
+InputBoundaryBytes,CarryBytesBefore,CarryBytesAfter,FramesDecoded,MaxRoundTripErrorLsb,ByteShiftDetected,Status,VerificationStatus
+1 byte,0,1,0,0,false,PASS,SOURCE_CODE_VERIFIED
+2 bytes (1 sample),0,0,0,0,false,PASS,SOURCE_CODE_VERIFIED
+3 bytes (1 sample + 1 byte),0,1,0,0,false,PASS,SOURCE_CODE_VERIFIED
+4 bytes (1 frame),0,0,1,1,false,PASS,SOURCE_CODE_VERIFIED
+5 bytes (1 frame + 1 byte),0,1,1,1,false,PASS,SOURCE_CODE_VERIFIED
+881 bytes (220 frames + 1 byte),0,1,220,1,false,PASS,SOURCE_CODE_VERIFIED

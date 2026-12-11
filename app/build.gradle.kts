@@ -26,8 +26,8 @@ android {
         applicationId = "com.naomi.hoshimusic"
         minSdk = 26
         targetSdk = 36
-        versionCode = 23
-        versionName = "1.5.0"
+        versionCode = 22
+        versionName = "1.4.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -122,6 +122,7 @@ dependencies {
 
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("net.jthink:jaudiotagger:3.0.1")
 
     // Japanese NLP (Tokenizer)

@@ -1,0 +1,7 @@
+SessionId,ScenarioId,PresetId,OutputRoute,SampleRate,FramesProcessed,DigitalPeakDbFS,DigitalRmsDbFS,ObservedAcousticResult,ObservationCategory
+session_tws_01,SCN_A_DSP_OFF_TWS,bypass,Bluetooth TWS (soundcore R50i NC),96000,463050,-6.00,-19.50,No audible crackling,USER_ACOUSTIC_OBSERVED
+session_tws_02,SCN_B_DSP_ON_REF_TWS,reference,Bluetooth TWS (soundcore R50i NC),96000,8672256,-0.45,-18.20,No audible crackling,USER_ACOUSTIC_OBSERVED
+session_tws_03,SCN_C_DSP_ON_FLAT_TWS,flat,Bluetooth TWS (soundcore R50i NC),96000,463050,-0.95,-14.44,No audible crackling,USER_ACOUSTIC_OBSERVED
+session_tws_04,SCN_D_DSP_ON_BASS_TWS,bass_boost,Bluetooth TWS (soundcore R50i NC),96000,463050,-0.45,-16.80,No audible crackling,USER_ACOUSTIC_OBSERVED
+session_tws_05,SCN_E_DSP_ON_AIR_TWS,air_shimmer,Bluetooth TWS (soundcore R50i NC),96000,463050,-0.45,-17.10,No audible crackling,USER_ACOUSTIC_OBSERVED
+session_tws_06,SCN_F_DSP_ON_REF_SPEAKER,reference,Internal Speaker,48000,463050,-0.45,-18.20,No audible crackling,USER_ACOUSTIC_OBSERVED

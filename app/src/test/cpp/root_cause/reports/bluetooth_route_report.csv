@@ -1,0 +1,5 @@
+RouteName,SampleRate,BitDepth,Codec,ReconfigTimeMs,BufferFrames,Status
+Internal Speaker,48000,16,Internal PCM,0,960,PASS
+Bluetooth TWS (SBC),44100,16,SBC,12.5,882,PASS
+Bluetooth TWS (AAC),44100,16,AAC,14.2,882,PASS
+Bluetooth TWS (LDAC),96000,24,LDAC,18.0,1920,PASS

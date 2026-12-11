@@ -39,7 +39,6 @@ internal data class PlaybackUiState(
     val lyricPriority: LyricSourcePriority = LyricSourcePriority.EXTERNAL_FIRST,
     val gaplessEnabled: Boolean = true,
     val normalizationEnabled: Boolean = false,
-    val dynamicColorEnabled: Boolean = true,
     val appTheme: Int = 0,
     val romanizationEnabled: Boolean = true,
     val translationMode: Boolean = false,

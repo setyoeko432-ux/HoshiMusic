@@ -1,0 +1,46 @@
+{
+  "reportTitle": "HoshiMusic Final TWS Playback Symptom Verification & Integrity Report",
+  "timestampIso": "2026-10-24T11:36:13Z",
+  "physicalDevice": {
+    "model": "vivo V2322",
+    "androidVersion": "15",
+    "sdkVersion": 35,
+    "adbSerialNumber": "10DE460HGN000SC"
+  },
+  "activeBluetoothRoute": {
+    "deviceName": "soundcore R50i NC",
+    "deviceType": "TYPE_BLUETOOTH_A2DP (0x80)",
+    "negotiatedCodec": "AUDIO_FORMAT_AAC",
+    "audioTrackSessionId": 247521,
+    "audioTrackSampleRate": 96000
+  },
+  "digitalPcmIntegrity": {
+    "nanCount": 0,
+    "infCount": 0,
+    "clipCount": 0,
+    "totalFramesProcessed": 8672256,
+    "realtimeCpuHeadroom": "12.7x (3632 us block time vs 46256 us budget)"
+  },
+  "acousticObservation": {
+    "scenariosTested": ["SCN_A_DSP_OFF_TWS", "SCN_B_DSP_ON_REF_TWS", "SCN_C_DSP_ON_FLAT_TWS", "SCN_D_DSP_ON_BASS_TWS", "SCN_E_DSP_ON_AIR_TWS", "SCN_F_DSP_ON_REF_SPEAKER"],
+    "audibleCrackling": "No audible crackling detected across all 6 scenarios",
+    "status": "PASS"
+  },
+  "anomalyResolutions": [
+    {
+      "item": "Stage, V-Shaped, Late Night response curves",
+      "status": "RESOLVED",
+      "details": "All 18 presets verified across 9 frequency bands."
+    },
+    {
+      "item": "Flat peak 0.95 vs Limiter ceiling -0.45 dBFS",
+      "status": "RESOLVED",
+      "details": "Flat preset bypasses binaural crossfeed (pCrossfeed=0.0) resulting in higher raw un-attenuated full-scale peak, while Reference (pCrossfeed=1.0) attenuates total RMS by -5.56 dB."
+    },
+    {
+      "item": "AGC and Limiter response",
+      "status": "RESOLVED",
+      "details": "AGC pre-gain adapts dynamically (1.457 at -20 dBFS -> 0.892 at -6 dBFS). Brickwall limiter clamps peaks at ceiling 0.91 + 0.04 * pLimiter (~ -0.45 dBFS for pLimiter=1.0) with 0 clipping."
+    }
+  ]
+}

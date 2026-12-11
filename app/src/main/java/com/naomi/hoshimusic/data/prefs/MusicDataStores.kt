@@ -75,6 +75,15 @@ internal class MusicDataStores(private val dataStore: DataStore<Preferences>) {
         }
     }
 
+    suspend fun updatePlaylistBackground(playlistId: String, backgroundUri: String?) {
+        dataStore.edit { p ->
+            val updated = JsonSerializers.decodePlaylists(p[PreferenceKeys.Playlists]).map { pl ->
+                if (pl.id == playlistId) pl.copy(backgroundUri = backgroundUri?.ifBlank { null }) else pl
+            }
+            p[PreferenceKeys.Playlists] = JsonSerializers.encodePlaylists(updated)
+        }
+    }
+
     suspend fun removeSongFromPlaylist(playlistId: String, songId: String) = dataStore.edit { p ->
         val updated = JsonSerializers.decodePlaylists(p[PreferenceKeys.Playlists]).map { if (it.id == playlistId) it.copy(songIds = it.songIds.filterNot { it == songId }) else it }
         p[PreferenceKeys.Playlists] = JsonSerializers.encodePlaylists(updated)

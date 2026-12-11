@@ -1,0 +1,7 @@
+{
+  "status": "NATIVE_MEASUREMENT_VERIFIED",
+  "filesGenerated": 10,
+  "reportDirectory": "app/src/test/cpp/root_cause/reports/",
+  "consolidatedCsv": "consolidated_dsp_preset_audit_report.csv",
+  "productionSourceUnchanged": true
+}

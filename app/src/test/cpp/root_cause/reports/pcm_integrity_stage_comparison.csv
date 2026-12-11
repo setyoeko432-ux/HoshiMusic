@@ -1,0 +1,4 @@
+ComparisonStage,RmsDeltaDb,PeakDeltaDb,ChannelPhaseContinuity,DiscontinuityCount,Status,VerificationStatus
+StageA_vs_StageB,0.00,0.00,CONTINUOUS,0,PASS,NATIVE_PCM_VERIFIED
+StageB_vs_StageC,+0.50,+5.20,CONTINUOUS,0,PASS,NATIVE_PCM_VERIFIED
+StageC_vs_StageD,0.00,0.00,CONTINUOUS,0,PASS,NATIVE_PCM_VERIFIED

@@ -18,14 +18,21 @@ import com.naomi.hoshimusic.data.UserPreferences
 import com.naomi.hoshimusic.domain.MusicGroup
 import com.naomi.hoshimusic.domain.MusicGrouping
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.webkit.MimeTypeMap
+import java.io.File
+import java.text.Normalizer
 
 @Immutable
 private data class LibraryStatus(
@@ -52,6 +59,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private val playlistFiles = PlaylistFileRepository(application.applicationContext)
     private val songs = MutableStateFlow<List<Song>>(emptyList())
     private val query = MutableStateFlow("")
+    private val searchScope = MutableStateFlow(SearchScopeFilter.All)
+    private val recentSearches = MutableStateFlow<List<String>>(emptyList())
     private val isLoading = MutableStateFlow(false)
     private val scanResult = MutableStateFlow<LibraryScanResult?>(null)
     private val errorMessage = MutableStateFlow<String?>(null)
@@ -63,9 +72,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    private val status = combine(query, isLoading, scanResult, errorMessage, notice) {
-            activeQuery, loading, scan, error, activeNotice ->
-        LibraryStatus(activeQuery, loading, scan, error, activeNotice)
+    private val status = combine(isLoading, scanResult, errorMessage, notice) {
+            loading, scan, error, activeNotice ->
+        LibraryStatus("", loading, scan, error, activeNotice)
     }
 
     private val persisted = combine(
@@ -186,19 +195,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }.flowOn(Dispatchers.Default)
 
     val uiState = combine(derivedLibrary, status) { content, activeStatus ->
-        val normalizedQuery = activeStatus.query.trim()
-        val filtered = if (normalizedQuery.isBlank()) content.visibleSongs else content.visibleSongs.filter { song ->
-            song.title.contains(normalizedQuery, ignoreCase = true) ||
-                song.artist.contains(normalizedQuery, ignoreCase = true) ||
-                song.albumArtist.contains(normalizedQuery, ignoreCase = true) ||
-                song.album.contains(normalizedQuery, ignoreCase = true) ||
-                song.genre.contains(normalizedQuery, ignoreCase = true) ||
-                song.folder.contains(normalizedQuery, ignoreCase = true)
-        }
-
         LibraryUiState(
             songs = content.songs,
-            filteredSongs = filtered,
+            filteredSongs = content.visibleSongs,
             favoriteIds = content.saved.favoriteIds,
             hiddenFolders = content.saved.hiddenFolders,
             playlists = content.saved.playlists,
@@ -230,6 +229,36 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         initialValue = LibraryUiState(),
     )
 
+    @OptIn(FlowPreview::class)
+    private val debouncedSearchQuery = query
+        .debounce { raw -> if (raw.isBlank()) 0L else 140L }
+        .distinctUntilChanged()
+
+    val searchUiState = combine(
+        query,
+        debouncedSearchQuery,
+        searchScope,
+        derivedLibrary.map { it.visibleSongs }.distinctUntilChanged(),
+        recentSearches,
+    ) { rawQuery, debouncedQuery, scope, visibleSongs, history ->
+        val tokens = tokenizeSearchQuery(debouncedQuery)
+        val results = if (tokens.isEmpty()) {
+            visibleSongs
+        } else {
+            visibleSongs.filter { song -> matchesSearchTokens(song, tokens, scope) }
+        }
+        SearchUiState(
+            query = rawQuery,
+            scope = scope,
+            results = results,
+            recentSearches = history,
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = SearchUiState(),
+    )
+
     fun refresh() {
         if (isLoading.value) return
         viewModelScope.launch {
@@ -252,7 +281,28 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    fun updateQuery(value: String) { query.value = value }
+    fun updateQuery(value: String) {
+        query.value = value
+        if (value.isEmpty() && searchScope.value != SearchScopeFilter.All) {
+            searchScope.value = SearchScopeFilter.All
+        }
+    }
+
+    fun updateSearchScope(scope: SearchScopeFilter) {
+        searchScope.value = scope
+    }
+
+    fun recordSearchHistory(term: String) {
+        val cleaned = term.trim()
+        if (cleaned.isBlank()) return
+        recentSearches.value = (listOf(cleaned) + recentSearches.value.filterNot {
+            it.equals(cleaned, ignoreCase = true)
+        }).take(6)
+    }
+
+    fun clearSearchHistory() {
+        recentSearches.value = emptyList()
+    }
     fun toggleFavorite(songId: String) { viewModelScope.launch { preferences.toggleFavorite(songId) } }
 
     fun setFilterShortTracks(enabled: Boolean) {
@@ -315,6 +365,35 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    fun updatePlaylistBackground(playlistId: String, uri: Uri?) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val storedUri = withContext(Dispatchers.IO) {
+                val bgDir = File(app.filesDir, "playlist_backgrounds").apply { mkdirs() }
+                bgDir.listFiles()?.filter { it.name.startsWith("${playlistId}_") }?.forEach { it.delete() }
+                if (uri == null) return@withContext null
+                val mime = app.contentResolver.getType(uri)
+                val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "img"
+                val dest = File(bgDir, "${playlistId}_${System.currentTimeMillis()}.$ext")
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (dest.exists() && dest.length() > 0L) Uri.fromFile(dest).toString() else {
+                        dest.delete()
+                        null
+                    }
+                }.getOrNull()
+            }
+            if (uri != null && storedUri == null) {
+                notice.value = "Gagal memuat gambar background."
+                return@launch
+            }
+            preferences.updatePlaylistBackground(playlistId, storedUri)
+            notice.value = if (storedUri != null) "Background playlist diperbarui." else "Background playlist direset."
+        }
+    }
+
     fun removeSongFromPlaylist(playlistId: String, songId: String) {
         viewModelScope.launch {
             preferences.removeSongFromPlaylist(playlistId, songId)
@@ -373,4 +452,61 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             throw IllegalArgumentException("ViewModel tidak dikenal: ${modelClass.name}")
         }
     }
+}
+
+private val SEARCH_WHITESPACE_REGEX = Regex("\\s+")
+private val DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+private val PLACEHOLDER_METADATA = setOf(
+    "tanpa judul",
+    "artis tidak diketahui",
+    "album tidak diketahui",
+    "genre tidak diketahui",
+    "penyimpanan utama",
+)
+
+private fun normalizeSearchText(raw: String): String {
+    if (raw.isBlank()) return ""
+    val decomposed = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
+    return DIACRITICS_REGEX.replace(decomposed, "").lowercase()
+}
+
+private fun sanitizeSearchField(raw: String): String {
+    val norm = normalizeSearchText(raw)
+    return if (norm in PLACEHOLDER_METADATA) "" else norm
+}
+
+private fun tokenizeSearchQuery(rawQuery: String): List<String> {
+    val norm = normalizeSearchText(rawQuery)
+    if (norm.isBlank()) return emptyList()
+    return norm.split(SEARCH_WHITESPACE_REGEX).filter { it.isNotEmpty() }
+}
+
+private fun matchesSearchTokens(song: Song, tokens: List<String>, scope: SearchScopeFilter): Boolean {
+    val fields = when (scope) {
+        SearchScopeFilter.All -> listOf(
+            sanitizeSearchField(song.title),
+            normalizeSearchText(song.romanizedTitle.orEmpty()),
+            normalizeSearchText(song.displayName),
+            sanitizeSearchField(song.artist),
+            normalizeSearchText(song.romanizedArtist.orEmpty()),
+            sanitizeSearchField(song.albumArtist),
+            sanitizeSearchField(song.album),
+            sanitizeSearchField(song.genre),
+            sanitizeSearchField(song.folder),
+        )
+        SearchScopeFilter.Title -> listOf(
+            sanitizeSearchField(song.title),
+            normalizeSearchText(song.romanizedTitle.orEmpty()),
+            normalizeSearchText(song.displayName),
+        )
+        SearchScopeFilter.Artist -> listOf(
+            sanitizeSearchField(song.artist),
+            normalizeSearchText(song.romanizedArtist.orEmpty()),
+            sanitizeSearchField(song.albumArtist),
+        )
+        SearchScopeFilter.Album -> listOf(
+            sanitizeSearchField(song.album),
+        )
+    }
+    return tokens.all { token -> fields.any { field -> field.isNotEmpty() && field.contains(token) } }
 }

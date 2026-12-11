@@ -78,7 +78,7 @@ internal class MediaEnhancementManager(
             }
         }
         
-        if (mutableUiState.value.dynamicColorEnabled && (isNewSong || mutableUiState.value.accentColor == Color.Unspecified)) {
+        if (isNewSong || mutableUiState.value.accentColor == Color.Unspecified) {
             paletteJob?.cancel()
             paletteJob = scope.launch {
                 val accent = song.artworkUri?.let { extractAccentColor(it) } ?: Color.Unspecified

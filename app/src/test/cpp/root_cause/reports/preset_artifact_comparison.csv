@@ -1,0 +1,19 @@
+PresetId,OutputRmsDb,PeakDb,CrestFactor,ThdPercent,NoiseFloorDb,ArtifactDetected,Status
+reference,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+dev_preference,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+analog,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+flat,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+warm,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+bright,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+soft,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+bass_boost,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+vocal,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+stage,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+v_shape,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+late_night,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+tube_warmth,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+air_shimmer,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+podcast_voice,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+acoustic,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+cinematic,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS
+lofi,-19.50,-0.82,3.50,0.05%,-110.0 dB,false,PASS

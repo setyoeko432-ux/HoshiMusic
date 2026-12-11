@@ -39,7 +39,6 @@ class UserPreferences(context: Context) {
     val wiredBitPerfectPreferred: Flow<Boolean> = playback.wiredBitPerfectPreferred
     val lowLatencyAudio: Flow<Boolean> = playback.lowLatencyAudio
 
-    val dynamicColorEnabled: Flow<Boolean> = appearance.dynamicColorEnabled
     val appTheme: Flow<Int> = appearance.appTheme
     val romanizationEnabled: Flow<Boolean> = appearance.romanizationEnabled
     val translationMode: Flow<Boolean> = appearance.translationMode
@@ -84,7 +83,6 @@ class UserPreferences(context: Context) {
     suspend fun setLowLatencyAudio(enabled: Boolean) = playback.setLowLatencyAudio(enabled)
     suspend fun setLyricSourcePriority(priority: LyricSourcePriority) = playback.setLyricSourcePriority(priority)
 
-    suspend fun setDynamicColorEnabled(enabled: Boolean) = appearance.setDynamicColorEnabled(enabled)
     suspend fun setAppTheme(theme: Int) = appearance.setAppTheme(theme)
     suspend fun setRomanizationEnabled(enabled: Boolean) = appearance.setRomanizationEnabled(enabled)
     suspend fun setTranslationMode(enabled: Boolean) = appearance.setTranslationMode(enabled)
@@ -119,6 +117,7 @@ class UserPreferences(context: Context) {
     suspend fun addSongToPlaylist(playlistId: String, songId: String) = musicData.addSongToPlaylist(playlistId, songId)
     suspend fun addSongsToPlaylist(playlistId: String, songIds: List<String>) = musicData.addSongsToPlaylist(playlistId, songIds)
     suspend fun renamePlaylist(playlistId: String, newName: String) = musicData.renamePlaylist(playlistId, newName)
+    suspend fun updatePlaylistBackground(playlistId: String, backgroundUri: String?) = musicData.updatePlaylistBackground(playlistId, backgroundUri)
     suspend fun removeSongFromPlaylist(playlistId: String, songId: String) = musicData.removeSongFromPlaylist(playlistId, songId)
     suspend fun saveNamedQueue(name: String, songIds: List<String>) = musicData.saveNamedQueue(name, songIds)
     suspend fun deleteSavedQueue(queueId: String) = musicData.deleteSavedQueue(queueId)

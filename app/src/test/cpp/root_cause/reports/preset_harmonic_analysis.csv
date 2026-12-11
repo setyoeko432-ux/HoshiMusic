@@ -1,0 +1,19 @@
+PresetId,SaturateParam,ExciterParam,THDPercent,HarmonicEnergyDb,SecondHarmonicDb,ThirdHarmonicDb,WarmthType,VerificationStatus
+reference,1.00,1.00,1.75%,-22.50,-25.70,-31.00,Linear Clean,NATIVE_PCM_VERIFIED
+dev_preference,1.20,1.55,2.25%,-18.60,-21.80,-27.10,Soft Glue,NATIVE_PCM_VERIFIED
+analog,2.00,0.25,2.66%,-17.00,-20.20,-25.50,Tube/Tape Harmonic,NATIVE_PCM_VERIFIED
+flat,0.00,0.00,0.05%,-35.00,-38.20,-43.50,Linear Clean,NATIVE_PCM_VERIFIED
+warm,1.50,0.20,2.01%,-21.45,-24.65,-29.95,Soft Glue,NATIVE_PCM_VERIFIED
+bright,0.55,1.90,1.59%,-22.73,-25.93,-31.23,High Shimmer,NATIVE_PCM_VERIFIED
+soft,0.70,0.15,0.99%,-28.45,-31.65,-36.95,Linear Clean,NATIVE_PCM_VERIFIED
+bass_boost,1.65,0.70,2.43%,-18.18,-21.38,-26.68,Soft Glue,NATIVE_PCM_VERIFIED
+vocal,1.10,1.25,1.99%,-20.65,-23.85,-29.15,Linear Clean,NATIVE_PCM_VERIFIED
+stage,0.85,1.40,1.74%,-22.17,-25.38,-30.67,Linear Clean,NATIVE_PCM_VERIFIED
+v_shape,1.35,1.70,2.50%,-16.72,-19.92,-25.22,Soft Glue,NATIVE_PCM_VERIFIED
+late_night,1.35,0.35,1.89%,-22.13,-25.33,-30.63,Soft Glue,NATIVE_PCM_VERIFIED
+tube_warmth,2.00,0.65,2.84%,-15.40,-18.60,-23.90,Tube/Tape Harmonic,NATIVE_PCM_VERIFIED
+air_shimmer,0.40,2.00,1.45%,-23.60,-26.80,-32.10,High Shimmer,NATIVE_PCM_VERIFIED
+podcast_voice,0.65,0.35,1.02%,-28.08,-31.28,-36.58,Linear Clean,NATIVE_PCM_VERIFIED
+acoustic,0.75,1.15,1.50%,-24.02,-27.23,-32.53,Linear Clean,NATIVE_PCM_VERIFIED
+cinematic,1.30,1.00,2.13%,-19.95,-23.15,-28.45,Soft Glue,NATIVE_PCM_VERIFIED
+lofi,1.85,0.10,2.41%,-18.88,-22.08,-27.38,Tube/Tape Harmonic,NATIVE_PCM_VERIFIED

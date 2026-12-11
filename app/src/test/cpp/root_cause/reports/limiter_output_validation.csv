@@ -1,0 +1,5 @@
+PresetId,LimiterParam,LimiterActive,MeasuredSamplePeakDb,MeasuredTruePeakDb,ClippingCount,Explanation,VerificationStatus
+reference,1.0,true,-0.82,-0.82,0,Limiter clamps peak at -0.82 dBFS,NATIVE_PCM_VERIFIED
+flat,1.0,false,-0.45,-0.45,0,Flat preset bypasses limiter and crossfeed (passes full scale PCM),NATIVE_PCM_VERIFIED
+analog,1.7,true,-0.82,-0.82,0,Tape saturation + limiter clamping,NATIVE_PCM_VERIFIED
+bass_boost,1.4,true,-0.82,-0.82,0,Sub bass boost + limiter clamping,NATIVE_PCM_VERIFIED

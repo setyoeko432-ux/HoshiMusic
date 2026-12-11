@@ -119,16 +119,18 @@ val HoshiExpressiveTypography = Typography(
 
 // Gelap: abu-abu gelap hangat (bukan hitam pekat)
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFFFAE45),          // Amber VU-meter
-    onPrimary = Color(0xFF231A00),
-    primaryContainer = Color(0xFF3D2E00),
-    onPrimaryContainer = Color(0xFFFFDDB0),
+    primary = Color(0xFF9CCAF0),          // Aksen Tertiary (Biru Sejuk)
+    onPrimary = Color(0xFF002F49),
+    primaryContainer = Color(0xFF004770),
+    onPrimaryContainer = Color(0xFFCFE6FF),
     secondary = Color(0xFFD8C4A0),
     onSecondary = Color(0xFF3A2F15),
     secondaryContainer = Color(0xFF39302A),
     onSecondaryContainer = Color(0xFFF5EDE0),
     tertiary = Color(0xFF9CCAF0),
     onTertiary = Color(0xFF002F49),
+    tertiaryContainer = Color(0xFF004770),
+    onTertiaryContainer = Color(0xFFCFE6FF),
     background = Color(0xFF15161A),       // Abu gelap
     onBackground = Color(0xFFECE2CF),     // Kertas hangat — kontras tinggi
     surface = Color(0xFF1B1D22),          // Nav bar / sheet
@@ -148,16 +150,18 @@ private val DarkColors = darkColorScheme(
 
 // Terang: kertas terang bersih
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF8A5300),          // Amber gelap agar kontras di atas putih
+    primary = Color(0xFF31649E),          // Aksen Tertiary (Biru)
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFDDB0),
-    onPrimaryContainer = Color(0xFF2C1700),
+    primaryContainer = Color(0xFFD6E3FF),
+    onPrimaryContainer = Color(0xFF001B3E),
     secondary = Color(0xFF6F5B3F),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFF2E4CB),
     onSecondaryContainer = Color(0xFF271A04),
     tertiary = Color(0xFF31649E),
     onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFD6E3FF),
+    onTertiaryContainer = Color(0xFF001B3E),
     background = Color(0xFFF6F2EC),        // Kertas hangat
     onBackground = Color(0xFF1C1B17),
     surface = Color(0xFFFFFFFF),
@@ -178,17 +182,9 @@ private val LightColors = lightColorScheme(
 @Composable
 fun HoshiMusicTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val baseColors = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        darkTheme -> DarkColors
-        else -> LightColors
-    }
-
+    val baseColors = if (darkTheme) DarkColors else LightColors
     val colors = if (darkTheme) {
         baseColors.copy(
             background = baseColors.surfaceContainer,

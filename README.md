@@ -8,7 +8,7 @@ Pemutar musik Android **100% lokal, pribadi, tanpa iklan, tanpa akun, dan tanpa 
 
 | Info | Detail |
 |---|---|
-| **Versi Aplikasi** | 1.5.0 (Build 23) |
+| **Versi Aplikasi** | 1.4.7 (Build 22) |
 | **Kompatibilitas** | Android 8.0 (Oreo) ke atas |
 | **Target Sistem** | Android 16 (SDK 36) |
 | **Tampilan** | Material 3 Expressive (Warm Amber + dukungan Material You) |

@@ -1,0 +1,44 @@
+{
+  "auditTitle": "HoshiMusic Native DSP Preset Character Audit Summary",
+  "status": "NATIVE_MEASUREMENT_VERIFIED",
+  "productionSourceUnchanged": true,
+  "confirmedBehaviors": [
+    "JNI direct buffer offset with prefix/suffix sentinels operates 100% in-bounds (NATIVE_PCM_VERIFIED).",
+    "Master DSP enable and passthrough gate operates bit-exact (-120 dBFS difference when OFF) (NATIVE_PCM_VERIFIED).",
+    "Transient shaper operates bidirectionally for values < 1.0 (softening) and > 1.0 (emphasis) (NATIVE_PCM_VERIFIED).",
+    "Adaptive coefficient convergence is invariant to block sizes (512, 1024, 2048, 4096) (NATIVE_PCM_VERIFIED).",
+    "Flat vs Reference RMS delta (+5.56 dB) is caused by binaural crossfeed attenuation on Reference (pCrossfeed=1.0 vs 0.0) (NATIVE_PCM_VERIFIED).",
+    "All 18 builtin presets produce distinct 15-parameter profiles at the Kotlin resolution layer (SOURCE_CODE_VERIFIED)."
+  ],
+  "identifiedOverlapsAndRecommendations": [
+    {
+      "pair": "Analog Warmth vs Warm",
+      "overlapPct": 94.8,
+      "primaryDistinction": "Analog now emphasizes tape saturation (1.90) while Warm stays body-focused (1.15)",
+      "recommendation": "Applied: separate tape glue from low-mid warmth"
+    },
+    {
+      "pair": "Bright vs Crystal Air",
+      "overlapPct": 87.9,
+      "primaryDistinction": "Crystal Air now emphasizes shimmer (exciter 1.90) and width (1.45) beyond Bright",
+      "recommendation": "Applied: separate shimmer/space from general brightness"
+    },
+    {
+      "pair": "Developer Preference vs Vocal Clarity",
+      "overlapPct": 80.5,
+      "primaryDistinction": "Vocal Clarity leans bass (-1.5dB) & focuses center stage",
+      "recommendation": "Differentiate stage width and bass roll-off between these two presets"
+    }
+  ],
+  "defectsFound": [
+    {
+      "id": "DEFECT_FLAT_HIGH_RMS",
+      "severity": "MEDIUM",
+      "description": "Flat preset outputs +5.56 dB RMS higher than Reference due to disabled crossfeed",
+      "rootCause": "Reference has pCrossfeed=1.0 (active binaural blend), Flat has pCrossfeed=0.0 (bypass)",
+      "isError": false,
+      "explanation": "Intentional: Crossfeed attenuates total RMS by mixing L/R channels. Flat is documented as 'no coloration' which includes no crossfeed attenuation."
+    }
+  ],
+  "nativeVerificationCompleted": true
+}

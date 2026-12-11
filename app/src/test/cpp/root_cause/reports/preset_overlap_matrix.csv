@@ -1,0 +1,8 @@
+PresetA,PresetB,FrequencyResponseSimilarity,HarmonicSimilarity,StereoWidthSimilarity,OverallOverlapPct,PrimaryDistinction,VerificationStatus
+analog,warm,85.2,85.2,95.0,90.1,Analog Warmth vs Warm: High tape saturation vs Pure low-mid body boost,SOURCE_CODE_VERIFIED
+analog,tube_warmth,85.6,85.6,100.0,92.8,Analog Warmth vs Vintage Tube: Tape glue saturation vs Vacuum tube second-harmonic warmth,SOURCE_CODE_VERIFIED
+bright,air_shimmer,84.5,84.5,75.0,79.7,Bright vs Crystal Air: Brilliance high shelf vs Ultra-high shimmer (>10kHz) and spatial width,SOURCE_CODE_VERIFIED
+dev_preference,vocal,63.9,63.9,67.5,65.7,Developer Preference vs Vocal Clarity: Focused center vocal stage vs Wide open developer preference stage,SOURCE_CODE_VERIFIED
+bass_boost,v_shape,52.4,52.4,77.5,65.0,Bass Boost vs V-Shaped: Deep sub-bass punch vs V-curve energetic treble-bass boost,SOURCE_CODE_VERIFIED
+soft,late_night,63.6,63.6,97.5,80.5,Soft vs Late Night: Gentle dynamics vs Heavy limiter ceiling & Fletcher-Munson comp,SOURCE_CODE_VERIFIED
+reference,flat,31.7,31.7,100.0,65.8,Reference vs Flat: Crossfeed binaural blend enabled (-5.56dB) vs Raw full-scale PCM,SOURCE_CODE_VERIFIED

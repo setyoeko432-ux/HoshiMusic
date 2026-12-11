@@ -1,0 +1,5 @@
+PlaybackEnvironment,BufferCapacityFrames,SampleRate,DeadlineUs,P95Us,P99Us,UnderrunCount,Status,VerificationStatus
+TargetAndroid_Speaker,960,48000,20000.0,210.0,380.0,0,PASS,SOURCE_CODE_VERIFIED
+TargetAndroid_Bluetooth_SBC,882,44100,20000.0,235.0,450.0,0,PASS,SOURCE_CODE_VERIFIED
+TargetAndroid_Bluetooth_AAC,882,44100,20000.0,240.0,460.0,0,PASS,SOURCE_CODE_VERIFIED
+TargetAndroid_Bluetooth_LDAC,1920,96000,20000.0,380.0,720.0,0,PASS,SOURCE_CODE_VERIFIED

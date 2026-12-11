@@ -1122,6 +1122,34 @@ void DspEngine::process(float* buffer, int numSamples) {
             }
             if (!std::isfinite(fl)) fl = 0.0f;
             if (!std::isfinite(fr)) fr = 0.0f;
+        } else if (pCrossfeed > 0.001f) {
+            if (fabsf(pWidth - 1.0f) > 0.001f) {
+                const float mid = 0.5f * (fl + fr);
+                const float side = 0.5f * (fl - fr) * pWidth;
+                fl = mid + side;
+                fr = mid - side;
+            }
+            const float spatialAmount = fminf(1.0f, pCrossfeed);
+            float hrtfL = spatialHrtfLpfL.process(fl);
+            float hrtfR = spatialHrtfLpfR.process(fr);
+            hrtfL = spatialPinnaNotchL.process(hrtfL);
+            hrtfR = spatialPinnaNotchR.process(hrtfR);
+            spatialItdBufL[spatialItdIdx] = hrtfL;
+            spatialItdBufR[spatialItdIdx] = hrtfR;
+            const float fs = static_cast<float>(sampleRate);
+            int itdDelaySamples = static_cast<int>((itdDelayUs * 0.000001f) * fs);
+            if (itdDelaySamples < 1) itdDelaySamples = 1;
+            if (itdDelaySamples > SPATIAL_ITD_BUF_SIZE - 1) itdDelaySamples = SPATIAL_ITD_BUF_SIZE - 1;
+            const int readIdx = (spatialItdIdx - itdDelaySamples + SPATIAL_ITD_BUF_SIZE) & (SPATIAL_ITD_BUF_SIZE - 1);
+            const float itdL = spatialItdBufL[readIdx];
+            const float itdR = spatialItdBufR[readIdx];
+            spatialItdIdx = (spatialItdIdx + 1) & (SPATIAL_ITD_BUF_SIZE - 1);
+            const float spatialFeedL = itdL * 0.35f * spatialAmount;
+            const float spatialFeedR = itdR * 0.35f * spatialAmount;
+            fl = (fl - spatialFeedL) + spatialFeedR;
+            fr = (fr - spatialFeedR) + spatialFeedL;
+            if (!std::isfinite(fl)) fl = 0.0f;
+            if (!std::isfinite(fr)) fr = 0.0f;
         }
 
         // 2. Terapkan PEQ Koreksi Headphone Terakhir (Paling Dekat Dengan Telinga/Output)

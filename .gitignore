@@ -30,6 +30,5 @@ Thumbs.db
 training_results.txt
 translator_robustness_results.txt
 SHA256SUMS.txt
-app/src/test/cpp/root_cause/reports/
 
 .swarm/

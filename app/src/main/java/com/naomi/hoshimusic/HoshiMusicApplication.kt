@@ -6,7 +6,10 @@ import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import android.os.Build
 import coil.decode.DataSource
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.fetch.DrawableResult
 import coil.fetch.FetchResult
@@ -40,6 +43,11 @@ class HoshiMusicApplication : Application(), ImageLoaderFactory {
                     .build()
             }
             .components {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
                 add(AudioArtworkFetcher.Factory(this@HoshiMusicApplication, artworkLoader))
             }
             .build()

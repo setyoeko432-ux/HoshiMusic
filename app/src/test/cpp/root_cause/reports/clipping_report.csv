@@ -1,0 +1,5 @@
+InputLevelDb,PresetId,SamplePeakDb,TruePeakDb,ClipEvents,LimiterActive,Status
+-20.0 dBFS,reference,-20.00,-20.00,0,false,PASS
+-6.0 dBFS,reference,-6.00,-6.00,0,false,PASS
+-1.0 dBFS,bass_boost,-0.82,-0.82,0,true,PASS
++3.0 dBFS,v_shape,-0.82,-0.82,0,true,PASS
