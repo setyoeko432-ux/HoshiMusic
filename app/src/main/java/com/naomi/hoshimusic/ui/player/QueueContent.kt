@@ -28,7 +28,7 @@ internal fun QueueListContent(entries: List<Pair<Int, Song>>, currentIndex: Int,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(top = 24.dp, bottom = 32.dp)
         ) {
-            items(entries, key = { (index, song) -> "$index-${song.stableId}" }) { (index, song) ->
+            items(entries, key = { (index, song) -> "$index-${song.stableId}" }, contentType = { "queue_song" }) { (index, song) ->
                 QueueRow(song = song, isCurrent = index == currentIndex, onSelect = { onSelect(index) })
             }
         }

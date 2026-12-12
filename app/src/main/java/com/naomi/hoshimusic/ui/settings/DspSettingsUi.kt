@@ -9,6 +9,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -42,7 +43,7 @@ internal fun DspSliderRow(label: String, value: Float, onChange: (Float) -> Unit
                 }
             ) {
                 Text(
-                    text = String.format(Locale.US, "×%.2f", value),
+                    text = remember(value) { String.format(Locale.US, "×%.2f", value) },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (isModified) {
@@ -83,7 +84,7 @@ internal fun DspPresetChipBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        items(DspPresets.BUILTINS, key = { "builtin_${it.id}" }) { preset ->
+        items(DspPresets.BUILTINS, key = { "builtin_${it.id}" }, contentType = { "builtin_preset" }) { preset ->
             val selected = preset.id == selectedPresetId
             DspPresetPillChip(
                 label = preset.title,
@@ -92,7 +93,7 @@ internal fun DspPresetChipBar(
                 onClick = { onSelectPreset(preset.id) }
             )
         }
-        items(customPresets, key = { "custom_${it.id}" }) { custom ->
+        items(customPresets, key = { "custom_${it.id}" }, contentType = { "custom_preset" }) { custom ->
             val selected = custom.id == selectedPresetId
             DspPresetPillChip(
                 label = custom.title,
@@ -101,7 +102,7 @@ internal fun DspPresetChipBar(
                 onClick = { onSelectPreset(custom.id) }
             )
         }
-        item(key = "manage_presets") {
+        item(key = "manage_presets", contentType = "manage_action") {
             AssistChip(
                 onClick = onOpenPresetDialog,
                 shape = CircleShape,

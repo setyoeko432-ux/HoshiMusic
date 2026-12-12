@@ -103,37 +103,30 @@ private fun SeekSliderAndDuration(
     durationMs: Long,
     onSeek: (Long) -> Unit
 ) {
-    var draggedPosition by remember { mutableFloatStateOf(-1f) }
+    val draggedPositionState = remember { mutableFloatStateOf(-1f) }
     val safeDuration = durationMs.coerceAtLeast(1L).toFloat()
+    val formattedDuration = remember(durationMs) { formatDuration(durationMs) }
 
     SeekSliderOnly(
         smoothPositionState = smoothPositionState,
-        draggedPosition = draggedPosition,
+        draggedPositionState = draggedPositionState,
         safeDuration = safeDuration,
-        onValueChange = { draggedPosition = it },
+        onValueChange = { draggedPositionState.floatValue = it },
         onValueChangeFinished = {
-            if (draggedPosition >= 0f) onSeek(draggedPosition.toLong())
-            draggedPosition = -1f
+            val finalPos = draggedPositionState.floatValue
+            if (finalPos >= 0f) onSeek(finalPos.toLong())
+            draggedPositionState.floatValue = -1f
         }
     )
 
-    val displayedSecond by remember(smoothPositionState) {
-        derivedStateOf {
-            val ms = if (draggedPosition >= 0f) draggedPosition.toLong() else smoothPositionState.value
-            ms / 1000L
-        }
-    }
     Row(Modifier.fillMaxWidth()) {
-        Text(
-            text = formatDuration(displayedSecond * 1000L),
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.7f),
-            maxLines = 1,
-            softWrap = false
+        SeekPositionLabel(
+            smoothPositionState = smoothPositionState,
+            draggedPositionState = draggedPositionState
         )
         Spacer(Modifier.weight(1f))
         Text(
-            text = formatDuration(durationMs),
+            text = formattedDuration,
             style = MaterialTheme.typography.labelMedium,
             color = Color.White.copy(alpha = 0.7f),
             maxLines = 1,
@@ -143,9 +136,30 @@ private fun SeekSliderAndDuration(
 }
 
 @Composable
+private fun SeekPositionLabel(
+    smoothPositionState: State<Long>,
+    draggedPositionState: State<Float>
+) {
+    val displayedSecond by remember(smoothPositionState, draggedPositionState) {
+        derivedStateOf {
+            val dragged = draggedPositionState.value
+            val ms = if (dragged >= 0f) dragged.toLong() else smoothPositionState.value
+            ms / 1000L
+        }
+    }
+    Text(
+        text = formatDuration(displayedSecond * 1000L),
+        style = MaterialTheme.typography.labelMedium,
+        color = Color.White.copy(alpha = 0.7f),
+        maxLines = 1,
+        softWrap = false
+    )
+}
+
+@Composable
 private fun SeekSliderOnly(
     smoothPositionState: State<Long>,
-    draggedPosition: Float,
+    draggedPositionState: State<Float>,
     safeDuration: Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit
@@ -153,7 +167,8 @@ private fun SeekSliderOnly(
     val throttledPositionMs by remember(smoothPositionState) {
         derivedStateOf { (smoothPositionState.value / 200L) * 200L }
     }
-    val sliderValue = (if (draggedPosition >= 0f) draggedPosition else throttledPositionMs.toFloat())
+    val dragged = draggedPositionState.value
+    val sliderValue = (if (dragged >= 0f) dragged else throttledPositionMs.toFloat())
         .coerceIn(0f, safeDuration)
     Slider(
         value = sliderValue,

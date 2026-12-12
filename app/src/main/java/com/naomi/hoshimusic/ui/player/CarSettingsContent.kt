@@ -23,17 +23,42 @@ import com.naomi.hoshimusic.data.*
 import com.naomi.hoshimusic.playback.dsp.CustomDspPreset
 import com.naomi.hoshimusic.playback.dsp.DspPresets
 import com.naomi.hoshimusic.ui.PlaybackViewModel
-import com.naomi.hoshimusic.ui.settings.PeqProfileDialog
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+private data class CarSettingsSlice(
+    val dspEnabled: Boolean = false,
+    val dspPresetId: String = "reference",
+    val customDspPresets: List<CustomDspPreset> = emptyList(),
+    val btGuardMode: Int = 0,
+    val ambienceEnabled: Boolean = false,
+    val spatialAudioEnabled: Boolean = false,
+    val spatialAudioPreset: Int = 0,
+    val outputVolume: Float = 1f
+)
 
 @Composable
 internal fun CarSettingsPage(
     viewModel: PlaybackViewModel,
     applySystemBarsPadding: Boolean = false
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val sliceFlow = remember(viewModel) {
+        viewModel.uiState.map {
+            CarSettingsSlice(
+                dspEnabled = it.dspEnabled,
+                dspPresetId = it.dspPresetId,
+                customDspPresets = it.customDspPresets,
+                btGuardMode = it.btGuardMode,
+                ambienceEnabled = it.ambienceEnabled,
+                spatialAudioEnabled = it.spatialAudioEnabled,
+                spatialAudioPreset = it.spatialAudioPreset,
+                outputVolume = it.outputVolume
+            )
+        }.distinctUntilChanged()
+    }
+    val state by sliceFlow.collectAsStateWithLifecycle(initialValue = CarSettingsSlice())
     var showPresetDialog by remember { mutableStateOf(false) }
     var showSpatialAudioDialog by remember { mutableStateOf(false) }
-    var showPeqDialog by remember { mutableStateOf(false) }
 
     val presetTitle = state.customDspPresets.firstOrNull { it.id == state.dspPresetId }?.title
         ?: DspPresets.builtinById(state.dspPresetId)?.title
@@ -52,13 +77,13 @@ internal fun CarSettingsPage(
             .padding(horizontal = 24.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
     ) {
-        item { CarSettingsSwitchRow(Icons.Rounded.GraphicEq, "DSP Engine", state.dspEnabled) { viewModel.setDspEnabled(it) } }
-        item { CarSettingsDivider() }
-        item { CarSettingsActionRow(Icons.Rounded.Equalizer, "Preset DSP", presetTitle) { showPresetDialog = true } }
-        item { CarSettingsDivider() }
+        item(key = "dsp_switch", contentType = "switch") { CarSettingsSwitchRow(Icons.Rounded.GraphicEq, "DSP Engine", state.dspEnabled) { viewModel.setDspEnabled(it) } }
+        item(key = "div_1", contentType = "divider") { CarSettingsDivider() }
+        item(key = "dsp_preset", contentType = "action") { CarSettingsActionRow(Icons.Rounded.Equalizer, "Preset DSP", presetTitle) { showPresetDialog = true } }
+        item(key = "div_2", contentType = "divider") { CarSettingsDivider() }
 
         // BT Clarity Guard
-        item {
+        item(key = "bt_guard", contentType = "bt_guard") {
             val guardLabel = when (state.btGuardMode) {
                 1 -> "Selalu Aktif"
                 2 -> "Mati"
@@ -82,14 +107,14 @@ internal fun CarSettingsPage(
                 Text(guardLabel, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
             }
         }
-        item { CarSettingsDivider() }
+        item(key = "div_3", contentType = "divider") { CarSettingsDivider() }
 
         // Ambience Mode
-        item { CarSettingsSwitchRow(Icons.Rounded.SpatialAudio, "Ambience Mode", state.ambienceEnabled) { viewModel.setAmbienceEnabled(it) } }
-        item { CarSettingsDivider() }
+        item(key = "ambience", contentType = "switch") { CarSettingsSwitchRow(Icons.Rounded.SpatialAudio, "Ambience Mode", state.ambienceEnabled) { viewModel.setAmbienceEnabled(it) } }
+        item(key = "div_4", contentType = "divider") { CarSettingsDivider() }
 
         // Spatial Audio
-        item {
+        item(key = "spatial_audio", contentType = "action") {
             val spatialLabel = if (!state.spatialAudioEnabled) {
                 "Mati"
             } else {
@@ -101,21 +126,10 @@ internal fun CarSettingsPage(
             }
             CarSettingsActionRow(Icons.Rounded.Headset, "Spatial Audio", spatialLabel) { showSpatialAudioDialog = true }
         }
-        item { CarSettingsDivider() }
-
-        // Koreksi Headphone (AutoEq)
-        item {
-            val peqLabel = if (state.peqEnabled) {
-                state.peqProfiles.firstOrNull { it.id == state.activePeqProfileId }?.name ?: "Aktif"
-            } else {
-                "Tidak aktif"
-            }
-            CarSettingsActionRow(Icons.Rounded.Hearing, "Koreksi Headphone", peqLabel) { showPeqDialog = true }
-        }
-        item { CarSettingsDivider() }
+        item(key = "div_6", contentType = "divider") { CarSettingsDivider() }
 
         // Volume master
-        item {
+        item(key = "volume", contentType = "slider") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -171,21 +185,6 @@ internal fun CarSettingsPage(
                 showSpatialAudioDialog = false
             },
             onDismiss = { showSpatialAudioDialog = false }
-        )
-    }
-    if (showPeqDialog) {
-        PeqProfileDialog(
-            profiles = state.peqProfiles,
-            activeId = state.activePeqProfileId,
-            peqEnabled = state.peqEnabled,
-            onTogglePeq = { viewModel.setPeqEnabled(it) },
-            onSelect = { viewModel.setActivePeqProfile(it); showPeqDialog = false },
-            onDelete = { viewModel.deletePeqProfile(it) },
-            onImport = { bands, preamp, name ->
-                viewModel.savePeqProfile(null, bands, preamp, name)
-                showPeqDialog = false
-            },
-            onDismiss = { showPeqDialog = false }
         )
     }
 }
@@ -280,13 +279,13 @@ fun CarPresetPickerDialog(
         title = { Text("Preset DSP", fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn {
-                items(DspPresets.BUILTINS) { p ->
+                items(DspPresets.BUILTINS, key = { it.id }, contentType = { "preset" }) { p ->
                     PresetPickRow(p.title, selectedId == p.id) { onSelect(p.id) }
                 }
                 if (customs.isNotEmpty()) {
-                    item { Spacer(Modifier.height(8.dp)) }
-                    item { Text("KUSTOM", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.5f)) }
-                    items(customs) { c ->
+                    item(key = "custom_spacer", contentType = "spacer") { Spacer(Modifier.height(8.dp)) }
+                    item(key = "custom_header", contentType = "header") { Text("KUSTOM", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.5f)) }
+                    items(customs, key = { it.id }, contentType = { "custom_preset" }) { c ->
                         PresetPickRow(c.title, selectedId == c.id) { onSelect(c.id) }
                     }
                 }
@@ -312,10 +311,10 @@ fun CarSpatialAudioDialog(
         title = { Text("Spatial Audio", fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn {
-                item { PresetPickRow("Mati (Nonaktif)", !enabled) { onDisable() } }
-                item { PresetPickRow("Mode Standar (Binaural)", enabled && currentPreset == 0) { onSelect(0) } }
-                item { PresetPickRow("Mode Lebar (Stage)", enabled && currentPreset == 1) { onSelect(1) } }
-                item { PresetPickRow("Mode Studio (Close)", enabled && currentPreset == 2) { onSelect(2) } }
+                item(key = "spatial_off", contentType = "preset") { PresetPickRow("Mati (Nonaktif)", !enabled) { onDisable() } }
+                item(key = "spatial_std", contentType = "preset") { PresetPickRow("Mode Standar (Binaural)", enabled && currentPreset == 0) { onSelect(0) } }
+                item(key = "spatial_stage", contentType = "preset") { PresetPickRow("Mode Lebar (Stage)", enabled && currentPreset == 1) { onSelect(1) } }
+                item(key = "spatial_close", contentType = "preset") { PresetPickRow("Mode Studio (Close)", enabled && currentPreset == 2) { onSelect(2) } }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = Color.White) } }

@@ -7,7 +7,6 @@ import androidx.media3.common.Player
 import com.naomi.hoshimusic.data.LyricDisplayMode
 import com.naomi.hoshimusic.data.LyricSourcePriority
 import com.naomi.hoshimusic.data.LyricsResult
-import com.naomi.hoshimusic.data.PeqProfile
 import com.naomi.hoshimusic.data.Song
 import com.naomi.hoshimusic.playback.AudioPathStatus
 import com.naomi.hoshimusic.playback.route.AudioRouteState
@@ -36,7 +35,6 @@ internal data class PlaybackUiState(
     val replayGainDb: Float? = null,
     val lyrics: LyricsResult = LyricsResult(),
     val accentColor: Color = Color.Unspecified,
-    val lyricPriority: LyricSourcePriority = LyricSourcePriority.EXTERNAL_FIRST,
     val gaplessEnabled: Boolean = true,
     val normalizationEnabled: Boolean = false,
     val appTheme: Int = 0,
@@ -45,17 +43,13 @@ internal data class PlaybackUiState(
     val displayMode: LyricDisplayMode = LyricDisplayMode.ORIGINAL,
     val landscapeDualPaneEnabled: Boolean = false,
     val dspEnabled: Boolean = false,
-    val peqEnabled: Boolean = false,
     val dspPresetId: String = "reference",
     val customDspPresets: List<CustomDspPreset> = emptyList(),
     val btClarityActive: Boolean = false,
     val btGuardMode: Int = 0,
     val ambienceEnabled: Boolean = false,
-    val preampDb: Float = 0f,
     val spatialAudioEnabled: Boolean = false,
     val spatialAudioPreset: Int = 0,
-    val peqProfiles: List<PeqProfile> = emptyList(),
-    val activePeqProfileId: String = "",
     val routeProfiles: Map<String, String> = emptyMap(),
     
     // Audio Pipeline Telemetry

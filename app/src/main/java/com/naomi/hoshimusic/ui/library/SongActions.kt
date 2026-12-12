@@ -36,7 +36,7 @@ internal fun SongActionsSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface) {
         LazyColumn(Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
-            item {
+            item(key = "song_header", contentType = "header") {
                 Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Artwork(song.artworkUri, 52.dp, 12.dp)
                     Spacer(Modifier.width(12.dp))
@@ -46,18 +46,18 @@ internal fun SongActionsSheet(
                     }
                 }
             }
-            item { ActionListItem(Icons.Rounded.SkipNext, "Putar berikutnya") { onPlayNext(); onDismiss() } }
-            item { ActionListItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Tambahkan ke antrean") { onAddQueue(); onDismiss() } }
-            item {
+            item(key = "play_next", contentType = "action") { ActionListItem(Icons.Rounded.SkipNext, "Putar berikutnya") { onPlayNext(); onDismiss() } }
+            item(key = "add_queue", contentType = "action") { ActionListItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Tambahkan ke antrean") { onAddQueue(); onDismiss() } }
+            item(key = "toggle_favorite", contentType = "action") {
                 ActionListItem(
                     if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     if (isFavorite) "Hapus dari favorit" else "Tambahkan ke favorit",
                 ) { onToggleFavorite(); onDismiss() }
             }
-            item { HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant) }
-            item { Text("Tambahkan ke playlist", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurface) }
-            item { ActionListItem(Icons.Rounded.Add, "Playlist baru") { onRequestNewPlaylist(); onDismiss() } }
-            items(playlists, key = { it.id }) { playlist ->
+            item(key = "divider", contentType = "divider") { HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant) }
+            item(key = "playlist_section_title", contentType = "section_title") { Text("Tambahkan ke playlist", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurface) }
+            item(key = "new_playlist", contentType = "action") { ActionListItem(Icons.Rounded.Add, "Playlist baru") { onRequestNewPlaylist(); onDismiss() } }
+            items(playlists, key = { it.id }, contentType = { "playlist_item" }) { playlist ->
                 ActionListItem(Icons.AutoMirrored.Rounded.QueueMusic, playlist.name) { onAddToPlaylist(playlist.id); onDismiss() }
             }
         }

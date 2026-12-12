@@ -75,8 +75,6 @@ class MetadataWorker(
             return@withContext Result.success()
         }
 
-        val aiEnabled = userPreferences.aiTaggingEnabled.firstOrNull() ?: true
-        val aiModelAvailable = AtomicBoolean(true)
 
         val deadline = System.currentTimeMillis() + MAX_RUNTIME_MS
         val attempted = HashSet<String>()
@@ -132,32 +130,6 @@ class MetadataWorker(
 
                                 var scanned = MediaMapper.mergeWithExisting(updatedDomain, entity)
                                 scanned = MediaMapper.processMetadata(scanned)
-
-                                // [P3]: Smart AI Tagging (Non-Realtime / Background scan)
-                                try {
-                                    if (aiEnabled && aiModelAvailable.get() && entity.absolutePath != null) {
-                                        val file = java.io.File(entity.absolutePath)
-                                        val aiRes = classifierEngine.classifyAudioFile(file)
-                                        if (aiRes.status == "SKIPPED_NO_MODEL") {
-                                            aiModelAvailable.set(false)
-                                        } else {
-                                            aiTagsDao.insertOrUpdateTags(
-                                                com.naomi.hoshimusic.data.db.SongAiTags(
-                                                    songMediaId = entity.mediaId,
-                                                    predictedGenre = aiRes.predictedGenre,
-                                                    genreConfidence = aiRes.confidence,
-                                                    bpmDetected = aiRes.bpm,
-                                                    keyDetected = aiRes.key,
-                                                    analysisStatus = aiRes.status,
-                                                    analyzedAtMs = System.currentTimeMillis(),
-                                                    isOffline = true
-                                                )
-                                            )
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "AI tagging skipped for ${entity.mediaId}: ${e.message}")
-                                }
 
                                 when (deep.status) {
                                     ScanStatus.TRANSIENT_FAILURE -> {

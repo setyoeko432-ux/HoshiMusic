@@ -7,9 +7,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
@@ -18,6 +19,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +39,7 @@ internal fun TechnicalInfoSheet(
     song: Song,
     signalPath: AudioSignalPathState,
     routeType: RouteType,
-    dspTelemetry: DspTelemetry?,
+    dspTelemetryState: State<DspTelemetry?>,
     onClose: () -> Unit = {}
 ) {
     var showDiagnostics by remember { mutableStateOf(false) }
@@ -45,11 +49,19 @@ internal fun TechnicalInfoSheet(
     val resolvedMime = song.mimeType.ifBlank { signalPath.source.mime }
     val resolvedChannels = song.channels?.takeIf { it > 0 } ?: signalPath.source.channels
 
-    val dspActiveAndReady = signalPath.status == AudioPathStatus.DSP_ACTIVE &&
-        dspTelemetry?.nativeInitialized == true
+    // Read only initialization & sampleRate here so per-frame totalFramesProcessed updates
+    // do not recompose the entire sheet while diagnostics are collapsed.
+    val dspInitialized by remember(dspTelemetryState) {
+        derivedStateOf { dspTelemetryState.value?.nativeInitialized == true }
+    }
+    val dspSampleRate by remember(dspTelemetryState) {
+        derivedStateOf { dspTelemetryState.value?.sampleRate ?: 0 }
+    }
+
+    val dspActiveAndReady = signalPath.status == AudioPathStatus.DSP_ACTIVE && dspInitialized
     val actualSampleRate = when {
         signalPath.actualSampleRate != null -> signalPath.actualSampleRate
-        dspActiveAndReady -> dspTelemetry?.sampleRate?.takeIf { it > 0 }
+        dspActiveAndReady -> dspSampleRate.takeIf { it > 0 }
         signalPath.status == AudioPathStatus.DSP_BYPASS && !signalPath.sink.isDownsamplingRequired ->
             resolvedSampleRate.takeIf { it > 0 }
         else -> null
@@ -61,10 +73,14 @@ internal fun TechnicalInfoSheet(
             resolvedBitDepth.takeIf { it > 0 }
         else -> null
     }
-    val actualFormatLabel = TechnicalInfoFormatters.formatResolution(
-        bitDepth = actualBitDepth ?: 0,
-        sampleRate = actualSampleRate ?: 0
-    )
+    val actualFormatLabel = remember(actualBitDepth, actualSampleRate) {
+        TechnicalInfoFormatters.formatResolution(
+            bitDepth = actualBitDepth ?: 0,
+            sampleRate = actualSampleRate ?: 0
+        )
+    }
+
+    val scrollState = rememberScrollState()
 
     Column(modifier = Modifier.fillMaxWidth()) {
         // Non-overlapping drag handle
@@ -82,96 +98,91 @@ internal fun TechnicalInfoSheet(
             )
         }
 
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp)
+                .padding(top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Jalur Sinyal Audio",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Status antarmuka hardware dan pemrosesan DSP",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                FilledTonalIconButton(
+                    onClick = onClose,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Jalur Sinyal Audio",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Status antarmuka hardware dan pemrosesan DSP",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    FilledTonalIconButton(
-                        onClick = onClose,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Tutup")
-                    }
+                    Icon(Icons.Rounded.Close, contentDescription = "Tutup")
                 }
             }
 
-            item(key = "summary") {
-                AudioPathSummaryCard(
-                    path = signalPath,
-                    routeType = routeType,
-                    sourceMime = resolvedMime,
-                    sourceBitDepth = resolvedBitDepth,
-                    sourceSampleRate = resolvedSampleRate,
-                    actualFormatLabel = actualFormatLabel
-                )
-            }
+            AudioPathSummaryCard(
+                path = signalPath,
+                routeType = routeType,
+                sourceMime = resolvedMime,
+                sourceBitDepth = resolvedBitDepth,
+                sourceSampleRate = resolvedSampleRate,
+                actualFormatLabel = actualFormatLabel
+            )
 
-            item(key = "pipeline") {
-                MasterSignalRoutingPipeline(
-                    song = song,
-                    path = signalPath,
-                    routeType = routeType,
-                    dspTelemetry = dspTelemetry,
-                    resolvedBitDepth = resolvedBitDepth,
-                    resolvedSampleRate = resolvedSampleRate,
-                    resolvedMime = resolvedMime,
-                    resolvedChannels = resolvedChannels,
-                    actualFormatLabel = actualFormatLabel,
-                    showDiagnostics = showDiagnostics
-                )
-            }
+            MasterSignalRoutingPipeline(
+                song = song,
+                path = signalPath,
+                routeType = routeType,
+                dspInitialized = dspInitialized,
+                dspSampleRate = dspSampleRate,
+                dspTelemetryState = dspTelemetryState,
+                resolvedBitDepth = resolvedBitDepth,
+                resolvedSampleRate = resolvedSampleRate,
+                resolvedMime = resolvedMime,
+                resolvedChannels = resolvedChannels,
+                actualFormatLabel = actualFormatLabel,
+                showDiagnostics = showDiagnostics
+            )
 
-            item(key = "diagnostics_toggle") {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                FilledTonalButton(
+                    onClick = { showDiagnostics = !showDiagnostics },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 ) {
-                    FilledTonalButton(
-                        onClick = { showDiagnostics = !showDiagnostics },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    ) {
-                        Text(
-                            text = if (showDiagnostics) "Sembunyikan diagnostik" else "Tampilkan diagnostik",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            imageVector = if (showDiagnostics) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Text(
+                        text = if (showDiagnostics) "Sembunyikan diagnostik" else "Tampilkan diagnostik",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = if (showDiagnostics) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -213,10 +224,18 @@ private fun AudioPathSummaryCard(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val deviceName = TechnicalInfoFormatters.cleanDeviceName(path.sink.deviceName, routeType)
-    val routeLabel = TechnicalInfoFormatters.formatRouteType(routeType)
-    val sourceRes = TechnicalInfoFormatters.formatResolution(sourceBitDepth, sourceSampleRate)
-    val sourceCodecLabel = TechnicalInfoFormatters.formatMime(sourceMime)
+    val deviceName = remember(path.sink.deviceName, routeType) {
+        TechnicalInfoFormatters.cleanDeviceName(path.sink.deviceName, routeType)
+    }
+    val routeLabel = remember(routeType) {
+        TechnicalInfoFormatters.formatRouteType(routeType)
+    }
+    val sourceRes = remember(sourceBitDepth, sourceSampleRate) {
+        TechnicalInfoFormatters.formatResolution(sourceBitDepth, sourceSampleRate)
+    }
+    val sourceCodecLabel = remember(sourceMime) {
+        TechnicalInfoFormatters.formatMime(sourceMime)
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -338,7 +357,9 @@ private fun MasterSignalRoutingPipeline(
     song: Song,
     path: AudioSignalPathState,
     routeType: RouteType,
-    dspTelemetry: DspTelemetry?,
+    dspInitialized: Boolean,
+    dspSampleRate: Int,
+    dspTelemetryState: State<DspTelemetry?>,
     resolvedBitDepth: Int,
     resolvedSampleRate: Int,
     resolvedMime: String,
@@ -347,6 +368,33 @@ private fun MasterSignalRoutingPipeline(
     showDiagnostics: Boolean
 ) {
     val isDspActive = path.status == AudioPathStatus.DSP_ACTIVE
+
+    val bitrateLabel = remember(song.bitrate, song.durationMs, song.fileSize) {
+        val bitrate = song.bitrate?.takeIf { it > 0 } ?: if (song.durationMs > 1000 && song.fileSize > 0) {
+            ((song.fileSize * 8L) / (song.durationMs / 1000L)).toInt()
+        } else 0
+        TechnicalInfoFormatters.formatBitrate(bitrate)
+    }
+    val formatLabel = remember(song.codec, song.container, resolvedMime) {
+        song.codec?.takeIf { it.isNotBlank() }?.uppercase()
+            ?: song.container?.takeIf { it.isNotBlank() }?.uppercase()
+            ?: TechnicalInfoFormatters.formatMime(resolvedMime)
+    }
+    val sourceResolutionLabel = remember(resolvedBitDepth, resolvedSampleRate) {
+        TechnicalInfoFormatters.formatResolution(resolvedBitDepth, resolvedSampleRate)
+    }
+    val dspSampleRateLabel = remember(dspSampleRate) {
+        TechnicalInfoFormatters.formatKhz(dspSampleRate)
+    }
+    val sinkDeviceName = remember(path.sink.deviceName, routeType) {
+        TechnicalInfoFormatters.cleanDeviceName(path.sink.deviceName, routeType)
+    }
+    val sinkRouteLabel = remember(routeType) {
+        TechnicalInfoFormatters.formatRouteType(routeType)
+    }
+    val sinkMaxRes = remember(path.sink.maxBitDepth, path.sink.maxSampleRate) {
+        TechnicalInfoFormatters.formatResolution(path.sink.maxBitDepth, path.sink.maxSampleRate)
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         // 1. SUMBER AUDIO
@@ -357,16 +405,9 @@ private fun MasterSignalRoutingPipeline(
             isActive = true,
             isLast = false
         ) {
-            val bitrate = song.bitrate?.takeIf { it > 0 } ?: if (song.durationMs > 1000 && song.fileSize > 0) {
-                ((song.fileSize * 8L) / (song.durationMs / 1000L)).toInt()
-            } else 0
-            val formatLabel = song.codec?.takeIf { it.isNotBlank() }?.uppercase()
-                ?: song.container?.takeIf { it.isNotBlank() }?.uppercase()
-                ?: TechnicalInfoFormatters.formatMime(resolvedMime)
-
             ParserDetailRow("Format", formatLabel)
-            ParserDetailRow("Resolusi", TechnicalInfoFormatters.formatResolution(resolvedBitDepth, resolvedSampleRate))
-            ParserDetailRow("Bitrate", TechnicalInfoFormatters.formatBitrate(bitrate))
+            ParserDetailRow("Resolusi", sourceResolutionLabel)
+            ParserDetailRow("Bitrate", bitrateLabel)
 
             AnimatedVisibility(
                 visible = showDiagnostics,
@@ -395,8 +436,8 @@ private fun MasterSignalRoutingPipeline(
             isActive = isDspActive,
             isLast = false
         ) {
-            if (isDspActive && dspTelemetry != null && dspTelemetry.nativeInitialized) {
-                ParserDetailRow("Sample rate", TechnicalInfoFormatters.formatKhz(dspTelemetry.sampleRate))
+            if (isDspActive && dspInitialized) {
+                ParserDetailRow("Sample rate", dspSampleRateLabel)
             } else if (path.status == AudioPathStatus.DSP_ATTACHED) {
                 Text(
                     text = "Menunggu konfirmasi engine...",
@@ -416,16 +457,11 @@ private fun MasterSignalRoutingPipeline(
             }
 
             AnimatedVisibility(
-                visible = showDiagnostics && isDspActive && dspTelemetry != null,
+                visible = showDiagnostics && isDspActive,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
-                dspTelemetry?.let { tel ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ParserDetailRow("Engine Init", if (tel.nativeInitialized) "Sukses" else "Menunggu")
-                        ParserDetailRow("Total Frames", tel.totalFramesProcessed.toString())
-                    }
-                }
+                DspDiagnosticsDetails(dspTelemetryState = dspTelemetryState)
             }
         }
 
@@ -433,12 +469,11 @@ private fun MasterSignalRoutingPipeline(
         PipelineStageCard(
             icon = Icons.Rounded.SurroundSound,
             kicker = "Keluaran",
-            title = TechnicalInfoFormatters.cleanDeviceName(path.sink.deviceName, routeType),
+            title = sinkDeviceName,
             isActive = true,
             isLast = true
         ) {
-            val sinkMaxRes = TechnicalInfoFormatters.formatResolution(path.sink.maxBitDepth, path.sink.maxSampleRate)
-            ParserDetailRow("Koneksi", TechnicalInfoFormatters.formatRouteType(routeType))
+            ParserDetailRow("Koneksi", sinkRouteLabel)
             ParserDetailRow("Kemampuan maks", sinkMaxRes)
             ParserDetailRow("Output aktual", actualFormatLabel)
 
@@ -508,6 +543,15 @@ private fun MasterSignalRoutingPipeline(
 }
 
 @Composable
+private fun DspDiagnosticsDetails(dspTelemetryState: State<DspTelemetry?>) {
+    val tel = dspTelemetryState.value ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ParserDetailRow("Engine Init", if (tel.nativeInitialized) "Sukses" else "Menunggu")
+        ParserDetailRow("Total Frames", tel.totalFramesProcessed.toString())
+    }
+}
+
+@Composable
 private fun PipelineStageCard(
     icon: ImageVector,
     kicker: String,
@@ -516,46 +560,52 @@ private fun PipelineStageCard(
     isLast: Boolean,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val railColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min),
+            .then(
+                if (!isLast) {
+                    Modifier.drawBehind {
+                        val centerX = 16.dp.toPx()
+                        val startY = 36.dp.toPx()
+                        val endY = size.height - 4.dp.toPx()
+                        if (endY > startY) {
+                            drawLine(
+                                color = railColor,
+                                start = Offset(centerX, startY),
+                                end = Offset(centerX, endY),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            ),
         verticalAlignment = Alignment.Top
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.width(32.dp)
+        Surface(
+            shape = CircleShape,
+            color = if (isActive) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            modifier = Modifier.size(32.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = if (isActive) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (isActive) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-            if (!isLast) {
-                Box(
-                    modifier = Modifier
-                        .padding(vertical = 4.dp)
-                        .width(2.dp)
-                        .weight(1f)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isActive) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }

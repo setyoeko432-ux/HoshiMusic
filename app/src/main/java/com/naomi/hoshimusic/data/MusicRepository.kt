@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.naomi.hoshimusic.data.db.HoshiDatabase
+import com.naomi.hoshimusic.data.db.ListeningHistoryEntity
 import com.naomi.hoshimusic.data.repository.MediaStoreSongSource
 import com.naomi.hoshimusic.worker.LoudnessScanWorker
 import com.naomi.hoshimusic.worker.MetadataWorker
@@ -24,6 +25,7 @@ class MusicRepository(private val context: Context) {
 
     private val database = HoshiDatabase.getDatabase(context)
     private val musicDao = database.musicDao()
+    private val listeningHistoryDao = database.listeningHistoryDao()
     private val mediaStoreSource = MediaStoreSongSource(context)
 
     val allSongs: Flow<List<Song>> = musicDao.getAllSongs().map { entities ->
@@ -34,10 +36,9 @@ class MusicRepository(private val context: Context) {
         if (!hasAudioPermission()) return@withContext LibraryScanResult.PermissionRequired
         val prefs = UserPreferences(context)
         val folderUriStr = prefs.musicFolderUri.firstOrNull()
-        val filterShortTracks = prefs.filterShortTracks.firstOrNull() ?: true
 
         val result = runCatching {
-            LibraryScanResult.Success(mediaStoreSource.queryMediaStore(folderUriStr, filterShortTracks), 0)
+            LibraryScanResult.Success(mediaStoreSource.queryMediaStore(folderUriStr), 0)
         }.getOrElse {
             LibraryScanResult.Error(it.message ?: "Gagal memindai koleksi musik.")
         }
@@ -124,8 +125,26 @@ class MusicRepository(private val context: Context) {
             android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
+    fun observeListeningHistory(sinceMs: Long): Flow<List<ListeningHistoryEntity>> =
+        listeningHistoryDao.observeHistorySince(sinceMs)
+
     suspend fun recordPlay(mediaId: String) = withContext(Dispatchers.IO) {
-        musicDao.recordPlay(mediaId, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        musicDao.recordPlay(mediaId, now)
+        val song = musicDao.getSongById(mediaId)
+        if (song != null) {
+            listeningHistoryDao.insertEvent(
+                ListeningHistoryEntity(
+                    mediaId = song.mediaId,
+                    title = song.title,
+                    artist = song.artist,
+                    genre = song.genre,
+                    durationMs = song.durationMs.coerceAtLeast(30_000L),
+                    playedAtMs = now
+                )
+            )
+            listeningHistoryDao.pruneOlderThan(now - 35L * 86_400_000L)
+        }
     }
 
     suspend fun getPendingAnalysisBatch(limit: Int): List<Song> = withContext(Dispatchers.IO) {

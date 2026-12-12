@@ -28,24 +28,19 @@ internal class PreferenceCoordinator(
     fun setupObservers() {
         scope.launch {
             combine(
-                preferences.lyricSourcePriority,
                 preferences.gaplessEnabled,
                 preferences.normalizationEnabled,
                 preferences.appTheme,
                 preferences.romanizationEnabled,
                 preferences.landscapeDualPaneEnabled,
                 preferences.dspEnabled,
-                preferences.peqEnabled,
                 preferences.dspPresetId,
                 preferences.customDspPresets,
                 BtClarityBridge.active,
                 preferences.btGuardMode,
                 preferences.ambienceEnabled,
-                preferences.preampDb,
                 preferences.spatialAudioEnabled,
                 preferences.spatialAudioPreset,
-                preferences.peqProfiles,
-                preferences.activePeqProfileId,
                 preferences.routeProfiles,
                 preferences.translationMode,
                 preferences.autoSkipIntroOutro,
@@ -57,38 +52,31 @@ internal class PreferenceCoordinator(
             }
             .distinctUntilChanged { old, new -> old.contentDeepEquals(new) }
             .collect { v ->
-                val lPrio = v[0] as LyricSourcePriority
-                val gapless = v[1] as Boolean
-                val norm = v[2] as Boolean
-                val theme = v[3] as Int
-                val rom = v[4] as Boolean
-                val dual = v[5] as Boolean
-                val dspE = v[6] as Boolean
-                val peqE = v[7] as Boolean
-                val dspP = v[8] as String
+                val gapless = v[0] as Boolean
+                val norm = v[1] as Boolean
+                val theme = v[2] as Int
+                val rom = v[3] as Boolean
+                val dual = v[4] as Boolean
+                val dspE = v[5] as Boolean
+                val dspP = v[6] as String
                 @Suppress("UNCHECKED_CAST")
-                val dspC = v[9] as List<CustomDspPreset>
-                val btA = v[10] as Boolean
-                val btM = v[11] as Int
-                val amb = v[12] as Boolean
-                val pre = v[13] as Float
-                val spatialEnabled = v[14] as Boolean
-                val spatialPreset = v[15] as Int
+                val dspC = v[7] as List<CustomDspPreset>
+                val btA = v[8] as Boolean
+                val btM = v[9] as Int
+                val amb = v[10] as Boolean
+                val spatialEnabled = v[11] as Boolean
+                val spatialPreset = v[12] as Int
                 @Suppress("UNCHECKED_CAST")
-                val peqs = v[16] as List<PeqProfile>
-                val peqA = v[17] as String
-                @Suppress("UNCHECKED_CAST")
-                val routes = v[18] as Map<String, String>
-                val trans = v[19] as Boolean
-                val skip = v[20] as Boolean
-                val boutique = v[21] as Boolean
-                val lowLatency = v[22] as Boolean
-                val lowDeviceFeature = v[23] as Boolean
+                val routes = v[13] as Map<String, String>
+                val trans = v[14] as Boolean
+                val skip = v[15] as Boolean
+                val boutique = v[16] as Boolean
+                val lowLatency = v[17] as Boolean
+                val lowDeviceFeature = v[18] as Boolean
 
                 val oldState = mutableUiState.value
                 val normalizationChanged = oldState.normalizationEnabled != norm
                 val lyricsInputChanged = oldState.romanizationEnabled != rom ||
-                        oldState.lyricPriority != lPrio ||
                         oldState.translationMode != trans
 
                 if (rom) {
@@ -105,24 +93,19 @@ internal class PreferenceCoordinator(
 
                 mutableUiState.update {
                     it.copy(
-                        lyricPriority = lPrio,
                         gaplessEnabled = gapless,
                         normalizationEnabled = norm,
                         appTheme = theme,
                         romanizationEnabled = rom,
                         landscapeDualPaneEnabled = dual,
                         dspEnabled = dspE,
-                        peqEnabled = peqE,
                         dspPresetId = dspP,
                         customDspPresets = dspC,
                         btClarityActive = btA,
                         btGuardMode = btM,
                         ambienceEnabled = amb,
-                        preampDb = pre,
                         spatialAudioEnabled = spatialEnabled,
                         spatialAudioPreset = spatialPreset,
-                        peqProfiles = peqs,
-                        activePeqProfileId = peqA,
                         routeProfiles = routes,
                         translationMode = trans,
                         displayMode = resolvedMode,
@@ -149,7 +132,6 @@ internal class PreferenceCoordinator(
         }
     }
 
-    fun setLyricPriority(p: LyricSourcePriority) = scope.launch { preferences.setLyricSourcePriority(p) }
     fun setGaplessEnabled(e: Boolean) = scope.launch { preferences.setGaplessEnabled(e) }
     fun setNormalizationEnabled(e: Boolean) = scope.launch { preferences.setNormalizationEnabled(e); onApplyOutputVolume() }
     fun setAppTheme(t: Int) = scope.launch { preferences.setAppTheme(t) }
@@ -224,7 +206,6 @@ internal class PreferenceCoordinator(
     fun setLandscapeDualPaneEnabled(e: Boolean) = scope.launch { preferences.setLandscapeDualPaneEnabled(e) }
     fun setLowDeviceFeatureEnabled(e: Boolean) = scope.launch { preferences.setLowDeviceFeatureEnabled(e) }
     fun setDspEnabled(e: Boolean) = scope.launch { preferences.setDspEnabled(e) }
-    fun setPeqEnabled(e: Boolean) = scope.launch { preferences.setPeqEnabled(e) }
     
     private suspend fun activateDspPreset(id: String, routeKey: () -> String?) {
         preferences.setDspPresetId(id)
@@ -249,22 +230,8 @@ internal class PreferenceCoordinator(
     
     fun setBtGuardMode(m: Int) = scope.launch { preferences.setBtGuardMode(m) }
     fun setAmbienceEnabled(e: Boolean) = scope.launch { preferences.setAmbienceEnabled(e) }
-    fun setPreampDb(d: Float) = scope.launch { preferences.setPreampDb(d) }
     fun setSpatialAudioEnabled(e: Boolean) = scope.launch { preferences.setSpatialAudioEnabled(e) }
     fun setSpatialAudioPreset(p: Int) = scope.launch { preferences.setSpatialAudioPreset(p) }
-    fun setActivePeqProfile(id: String) = scope.launch {
-        preferences.setActivePeqProfile(id)
-        preferences.setPeqEnabled(id.isNotBlank())
-    }
-    
-    fun savePeqProfile(id: String?, bands: List<PeqBand>, preamp: Float, name: String) = scope.launch {
-        val targetId = id ?: "peq_${System.currentTimeMillis()}"
-        preferences.savePeqProfile(PeqProfile(targetId, name, bands, preamp))
-        preferences.setActivePeqProfile(targetId) // Automatically activate the new/edited profile
-        preferences.setPeqEnabled(true)
-    }
-    
-    fun deletePeqProfile(id: String) = scope.launch { preferences.deletePeqProfile(id) }
     fun clearRouteProfiles() = scope.launch { preferences.clearRouteProfiles() }
     
     fun saveCustomDspPreset(title: String, params: List<Float>, routeKey: () -> String? = { null }) = scope.launch {

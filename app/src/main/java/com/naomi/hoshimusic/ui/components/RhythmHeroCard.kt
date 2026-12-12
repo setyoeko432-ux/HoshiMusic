@@ -18,11 +18,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.naomi.hoshimusic.data.Song
 import com.naomi.hoshimusic.ui.theme.rememberHeroPalette
 import com.naomi.hoshimusic.util.QualityResolver
@@ -67,13 +70,22 @@ fun RhythmHeroCard(
         )
     }
 
+    val context = LocalContext.current
+    val heroArtworkRequest = remember(context, song.artworkUri) {
+        ImageRequest.Builder(context)
+            .data(song.artworkUri)
+            .size(640)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .build()
+    }
+
     Card(
         shape = heroShape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
-            .clip(heroShape)
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -83,12 +95,10 @@ fun RhythmHeroCard(
         ) {
             // 1) Artwork - matches card bounds even when fontScale expands content
             AsyncImage(
-                model = song.artworkUri,
+                model = heroArtworkRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(heroShape)
+                modifier = Modifier.matchParentSize()
             )
 
             // 2) Bottom gradient overlay

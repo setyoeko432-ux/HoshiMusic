@@ -35,6 +35,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -161,11 +162,19 @@ internal fun HoshiNavigationBar(
                 windowInsets = NavigationBarDefaults.windowInsets,
                 modifier = Modifier.heightIn(min = 68.dp)
             ) {
+            val navBarColors = NavigationBarItemDefaults.colors(
+                indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             screens.forEach { screen ->
                 val selected = activeScreen == screen
+                val onClick = remember(screen, onSelectScreen) { { onSelectScreen(screen) } }
                 NavigationBarItem(
                     selected = selected,
-                    onClick = { onSelectScreen(screen) },
+                    onClick = onClick,
                     icon = {
                         Icon(
                             imageVector = if (selected) screen.iconFilled else screen.iconOutlined,
@@ -182,13 +191,7 @@ internal fun HoshiNavigationBar(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    colors = navBarColors
                 )
             }
             }
@@ -213,11 +216,19 @@ internal fun HoshiNavigationRail(
             windowInsets = NavigationRailDefaults.windowInsets
         ) {
             Spacer(Modifier.weight(1f))
+            val navRailColors = NavigationRailItemDefaults.colors(
+                indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             screens.forEach { screen ->
                 val selected = activeScreen == screen
+                val onClick = remember(screen, onSelectScreen) { { onSelectScreen(screen) } }
                 NavigationRailItem(
                     selected = selected,
-                    onClick = { onSelectScreen(screen) },
+                    onClick = onClick,
                     icon = {
                         Icon(
                             imageVector = if (selected) screen.iconFilled else screen.iconOutlined,
@@ -234,13 +245,7 @@ internal fun HoshiNavigationRail(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    colors = NavigationRailItemDefaults.colors(
-                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    colors = navRailColors
                 )
             }
             Spacer(Modifier.weight(1f))

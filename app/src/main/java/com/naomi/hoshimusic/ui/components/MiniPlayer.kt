@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -83,22 +85,35 @@ internal fun FastBlurMiniPlayer(
 
     var isExpanded by rememberSaveable { mutableStateOf(false) }
 
-    val animatedHeight by animateDpAsState(
+    val animatedHeightState = animateDpAsState(
         targetValue = if (isExpanded) 100.dp else 64.dp,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
         label = "miniPlayerHeight"
     )
 
     val isNarrowScreen = LocalConfiguration.current.screenWidthDp < 360
-    val artworkSize by animateDpAsState(
-        targetValue = when {
-            isExpanded && isNarrowScreen -> 56.dp
-            isExpanded -> 72.dp
-            else -> 46.dp
-        },
+    val targetArtworkSize = when {
+        isExpanded && isNarrowScreen -> 56.dp
+        isExpanded -> 72.dp
+        else -> 46.dp
+    }
+    val artworkSizeState = animateDpAsState(
+        targetValue = targetArtworkSize,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
         label = "artworkSize"
     )
+    val cardShape = remember(isExpanded) { RoundedCornerShape(if (isExpanded) 24.dp else 18.dp) }
+    val animatedMinHeightModifier = remember(animatedHeightState) {
+        Modifier.layout { measurable, constraints ->
+            val minH = animatedHeightState.value.roundToPx()
+            val placeable = measurable.measure(
+                constraints.copy(minHeight = maxOf(constraints.minHeight, minH))
+            )
+            layout(placeable.width, placeable.height) {
+                placeable.placeRelative(0, 0)
+            }
+        }
+    }
 
     val isLowSpec = rememberIsLowSpec()
     val isLowDevice = LocalLowDeviceMode.current || isLowSpec
@@ -121,7 +136,7 @@ internal fun FastBlurMiniPlayer(
     }
 
     Surface(
-        shape = RoundedCornerShape(if (isExpanded) 24.dp else 18.dp),
+        shape = cardShape,
         color = Color.Black,
         shadowElevation = if (isLowDevice) 0.dp else 10.dp,
         border = BorderStroke(
@@ -130,7 +145,7 @@ internal fun FastBlurMiniPlayer(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = animatedHeight)
+            .then(animatedMinHeightModifier)
             .then(containerSharedBoundsModifier)
             .graphicsLayer {
                 val currentX = animatedX
@@ -227,7 +242,7 @@ internal fun FastBlurMiniPlayer(
                 }
             )
     ) {
-    Box(modifier = Modifier.fillMaxWidth().heightIn(min = animatedHeight)) {
+    Box(modifier = Modifier.fillMaxWidth().then(animatedMinHeightModifier)) {
         val scrimBrush = remember {
             Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.85f)))
         }
@@ -239,13 +254,14 @@ internal fun FastBlurMiniPlayer(
         // API 31+ : sumber tajam, blur nyata via RenderEffect. Resep sama dengan
         //           NowPlayingScreen, hanya radiusnya lebih kecil.
         // API 26-30 / low-spec: Modifier.blur dilewati, blur diambil dari upscaling 24x24.
-        val backgroundRequest = remember(context, mini.artworkUri, blurSourcePx) {
+        val backgroundRequest = remember(context, mini.artworkUri, blurSourcePx, supportsRenderBlur, isLowDevice) {
             ImageRequest.Builder(context)
                 .data(mini.artworkUri)
                 .size(blurSourcePx)
+                .precision(coil.size.Precision.INEXACT)
                 .memoryCacheKey("miniblur-$blurSourcePx-${mini.artworkUri}")
                 .allowHardware(true)
-                .crossfade(220)
+                .crossfade(if (supportsRenderBlur || isLowDevice) 0 else 220)
                 .build()
         }
 
@@ -271,14 +287,19 @@ internal fun FastBlurMiniPlayer(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = animatedHeight)
+                .then(animatedMinHeightModifier)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val artworkModifier = with(sharedTransitionScope) {
                 Modifier
-                    .size(artworkSize)
-                    .clip(RoundedCornerShape(12.dp))
+                    .layout { measurable, _ ->
+                        val px = artworkSizeState.value.roundToPx()
+                        val placeable = measurable.measure(Constraints.fixed(px, px))
+                        layout(px, px) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }
                     .sharedElement(
                         rememberSharedContentState(key = "active-player-hero-artwork"),
                         animatedVisibilityScope = animatedVisibilityScope,
@@ -289,7 +310,7 @@ internal fun FastBlurMiniPlayer(
 
             Artwork(
                 model = mini.artworkUri,
-                size = artworkSize,
+                size = targetArtworkSize,
                 cornerRadius = 12.dp,
                 modifier = artworkModifier
             )

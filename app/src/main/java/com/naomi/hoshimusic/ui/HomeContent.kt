@@ -53,7 +53,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +68,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,13 +77,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import com.naomi.hoshimusic.data.LocalPlaylist
 import com.naomi.hoshimusic.data.Song
 import com.naomi.hoshimusic.ui.components.RhythmHeroCard
+import com.naomi.hoshimusic.ui.habits.ListeningHabitsSection
 import com.naomi.hoshimusic.ui.motion.AppMotion
 import com.naomi.hoshimusic.util.formatDuration
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,6 +121,23 @@ internal fun HomeContent(
         if (screenWidthDp >= 600) PageSize.Fixed(400.dp) else PageSize.Fill
     }
     val pagerState = rememberPagerState(pageCount = { carouselSongs.size })
+    val isLowDevice = LocalLowDeviceMode.current
+
+    LaunchedEffect(pagerState, carouselSongs.size, isLowDevice) {
+        if (carouselSongs.size > 1) {
+            while (true) {
+                kotlinx.coroutines.delay(4500L)
+                if (!pagerState.isScrollInProgress) {
+                    val nextPage = (pagerState.currentPage + 1) % carouselSongs.size
+                    if (isLowDevice) {
+                        pagerState.scrollToPage(nextPage)
+                    } else {
+                        pagerState.animateScrollToPage(nextPage)
+                    }
+                }
+            }
+        }
+    }
     val recentlyAddedListState = rememberLazyListState()
     val recentlyPlayedListState = rememberLazyListState()
     val songCardWidth = when {
@@ -133,9 +159,9 @@ internal fun HomeContent(
         contentPadding = PaddingValues(bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
-        // 1) HERO CAROUSEL
-        if (carouselSongs.isNotEmpty()) {
-            item(key = "hero_carousel", contentType = "hero_carousel") {
+        // 1) HERO CAROUSEL (selalu di indeks 0 agar scroll anchor tidak tergeser saat lagu selesai dimuat)
+        item(key = "hero_carousel", contentType = "hero_carousel") {
+            if (carouselSongs.isNotEmpty()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalPager(
                         state = pagerState,
@@ -157,7 +183,7 @@ internal fun HomeContent(
 
                     HeroCarouselDots(
                         pageCount = carouselSongs.size,
-                        currentPage = pagerState.currentPage
+                        currentPageProvider = { pagerState.currentPage }
                     )
                 }
             }
@@ -234,14 +260,14 @@ internal fun HomeContent(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(columns.size, key = { idx -> "qp_col_$idx" }) { colIndex ->
+                        items(columns.size, key = { idx -> "qp_col_$idx" }, contentType = { "quick_picks_column" }) { colIndex ->
                             val colSongs = columns[colIndex]
                             Column(
                                 modifier = Modifier.width(columnWidth),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                colSongs.forEach { song ->
-                                    val songIndex = frequentlyPlayed.indexOf(song).coerceAtLeast(0)
+                                colSongs.forEachIndexed { rowIndex, song ->
+                                    val songIndex = colIndex * 3 + rowIndex
                                     FrequentlyPlayedRow(
                                         song = song,
                                         isFavorite = song.stableId in libraryState.favoriteIds,
@@ -284,6 +310,13 @@ internal fun HomeContent(
                     HomeSectionEmptyHint(text = "Buat playlist di tab Koleksi")
                 }
             }
+        }
+
+        // 6) KEBIASAAN MENDENGAR (di bawah row Playlist)
+        item(key = "listening_habits", contentType = "listening_habits") {
+            ListeningHabitsSection(
+                habitsByRange = libraryState.listeningHabits
+            )
         }
     }
 
@@ -365,7 +398,7 @@ private fun HomeSeeAllSheet(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(songs.size, key = { idx -> "seeall_${songs[idx].id}_${songs[idx].stableId}" }) { index ->
+                items(songs.size, key = { idx -> "seeall_${songs[idx].id}_${songs[idx].stableId}" }, contentType = { "see_all_song" }) { index ->
                     val song = songs[index]
                     Surface(
                         onClick = { onPlaySongs(songs, index); onDismiss() },
@@ -441,22 +474,23 @@ private fun HomeSeeAllSheet(
 @Composable
 private fun HeroCarouselDots(
     pageCount: Int,
-    currentPage: Int,
+    currentPageProvider: () -> Int,
 ) {
     val isLowDevice = LocalLowDeviceMode.current
     val primaryColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.outlineVariant
-    val dotProgress = List(pageCount) { index ->
+    val currentPage = currentPageProvider()
+    val dotStates = remember(pageCount) { arrayOfNulls<State<Float>>(pageCount) }
+    for (index in 0 until pageCount) {
         val isCurrent = currentPage == index
-        if (isLowDevice) {
-            if (isCurrent) 1f else 0f
+        dotStates[index] = if (isLowDevice) {
+            remember(isCurrent) { mutableFloatStateOf(if (isCurrent) 1f else 0f) }
         } else {
-            val animated by animateFloatAsState(
+            animateFloatAsState(
                 targetValue = if (isCurrent) 1f else 0f,
                 animationSpec = tween(durationMillis = AppMotion.DURATION_FADE_LOW),
                 label = "heroDotProgress_$index"
             )
-            animated
         }
     }
 
@@ -471,14 +505,16 @@ private fun HeroCarouselDots(
         val spacing = 8.dp.toPx()
         val cornerRadius = dotHeight / 2f
 
-        val widths = FloatArray(pageCount) { i ->
-            inactiveWidth + (activeWidth - inactiveWidth) * dotProgress[i]
+        var totalWidth = spacing * (pageCount - 1).coerceAtLeast(0)
+        for (i in 0 until pageCount) {
+            val p = dotStates[i]?.value ?: 0f
+            totalWidth += inactiveWidth + (activeWidth - inactiveWidth) * p
         }
-        val totalWidth = widths.sum() + spacing * (pageCount - 1).coerceAtLeast(0)
         var x = (size.width - totalWidth) / 2f
 
         for (i in 0 until pageCount) {
-            val w = widths[i]
+            val p = dotStates[i]?.value ?: 0f
+            val w = inactiveWidth + (activeWidth - inactiveWidth) * p
             val isCurrent = currentPage == i
             drawRoundRect(
                 color = if (isCurrent) primaryColor else inactiveColor,
@@ -571,14 +607,12 @@ private fun RecentlyPlayedCard(
     onClick: () -> Unit,
 ) {
     val artworkSize = (cardWidth - 20.dp).coerceAtLeast(84.dp)
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = remember { RoundedCornerShape(20.dp) }
     Surface(
         onClick = onClick,
         shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .width(cardWidth)
-            .clip(cardShape)
+        modifier = Modifier.width(cardWidth)
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Artwork(song.artworkUri, artworkSize, 14.dp)
@@ -698,10 +732,40 @@ private fun PlaylistCard(
         playlist.backgroundUri?.takeIf { it.isNotBlank() } ?: artworks.firstOrNull { !it.isNullOrBlank() }
     }
     val cardColor = MaterialTheme.colorScheme.surfaceContainer
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val bannerWidthPx = remember(density, cardWidth) { with(density) { cardWidth.roundToPx().coerceAtLeast(1) } }
+    val bannerHeightPx = remember(bannerWidthPx) { (bannerWidthPx * 9 / 16).coerceAtLeast(1) }
+    val bannerRequest = remember(context, bannerModel, bannerWidthPx, bannerHeightPx) {
+        bannerModel?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(bannerWidthPx, bannerHeightPx)
+                .precision(Precision.INEXACT)
+                .crossfade(false)
+                .build()
+        }
+    }
+    val bannerGradient = remember(cardColor) {
+        Brush.verticalGradient(
+            0.0f to Color.Transparent,
+            0.40f to Color.Transparent,
+            0.85f to cardColor.copy(alpha = 0.82f),
+            1.0f to cardColor
+        )
+    }
+    val cardShape = remember { RoundedCornerShape(24.dp) }
+    val subtitleText = remember(resolvedSongs.size, totalDurationMs, playlist.songIds.size) {
+        if (totalDurationMs > 0L) {
+            "${resolvedSongs.size} lagu • ${formatDuration(totalDurationMs)}"
+        } else {
+            "${playlist.songIds.size} lagu"
+        }
+    }
 
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(24.dp),
+        shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = cardColor),
         modifier = Modifier.width(cardWidth)
     ) {
@@ -711,9 +775,9 @@ private fun PlaylistCard(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
             ) {
-                if (bannerModel != null) {
+                if (bannerRequest != null) {
                     AsyncImage(
-                        model = bannerModel,
+                        model = bannerRequest,
                         contentDescription = playlist.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -730,14 +794,7 @@ private fun PlaylistCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.40f to Color.Transparent,
-                                0.85f to cardColor.copy(alpha = 0.82f),
-                                1.0f to cardColor
-                            )
-                        )
+                        .background(bannerGradient)
                 )
 
                 Row(
@@ -758,11 +815,7 @@ private fun PlaylistCard(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = if (totalDurationMs > 0L) {
-                                "${resolvedSongs.size} lagu • ${formatDuration(totalDurationMs)}"
-                            } else {
-                                "${playlist.songIds.size} lagu"
-                            },
+                            text = subtitleText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -808,13 +861,23 @@ private fun PlaylistCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (song.artworkUri != null) {
+                                val thumbPx = remember(density) { with(density) { 36.dp.roundToPx().coerceAtLeast(1) } }
+                                val thumbRequest = remember(context, song.artworkUri, thumbPx) {
+                                    ImageRequest.Builder(context)
+                                        .data(song.artworkUri)
+                                        .size(thumbPx, thumbPx)
+                                        .precision(Precision.INEXACT)
+                                        .crossfade(false)
+                                        .build()
+                                }
+                                val thumbShape = remember { RoundedCornerShape(8.dp) }
                                 AsyncImage(
-                                    model = song.artworkUri,
+                                    model = thumbRequest,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(36.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(thumbShape)
                                 )
                             } else {
                                 Surface(

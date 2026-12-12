@@ -34,7 +34,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -315,12 +318,18 @@ internal fun FullscreenLyricsView(
                             // Secondary Line Slot (Translation or Romanization) - ON TOP
                             val rawSecondary = when (displayMode) {
                                 LyricDisplayMode.TRANSLATED -> line.translation?.trim()
-                                LyricDisplayMode.ROMANIZED -> if (isActive && line.tokens.isNotEmpty()) null else line.resolvedRomanizedText()
+                                LyricDisplayMode.ROMANIZED -> line.resolvedRomanizedText()
                                 else -> null
                             }
                             val secondaryText = remember(rawSecondary) { sanitizeLyricText(rawSecondary) }
 
-                            if (!secondaryText.isNullOrBlank()) {
+                            if (isActive && displayMode == LyricDisplayMode.ROMANIZED && line.tokens.isNotEmpty() && (!secondaryText.isNullOrBlank() || line.tokens.any { it.romanized != null })) {
+                                KaraokeSecondaryLyricText(
+                                    line = line,
+                                    smoothPositionState = smoothPositionState,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            } else if (!secondaryText.isNullOrBlank()) {
                                 Text(
                                     text = secondaryText,
                                     fontSize = 13.sp,
@@ -331,10 +340,11 @@ internal fun FullscreenLyricsView(
                             }
 
                             if (isActive && line.tokens.isNotEmpty()) {
+                                // Lirik utama selalu memakai teks asli (mis. JP); animasi romanisasi berjalan di teks biru sekunder.
                                 KaraokeLyricLineText(
                                     line = line,
                                     smoothPositionState = smoothPositionState,
-                                    displayMode = displayMode
+                                    displayMode = LyricDisplayMode.ORIGINAL
                                 )
                             } else {
                                 Text(
@@ -373,6 +383,150 @@ internal fun FullscreenLyricsView(
     }
 }
 
+private data class KaraokeSegment(
+    val startIndex: Int,
+    val endIndex: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val useLineTokenProgress: Boolean = false
+)
+
+private data class KaraokeSweepModel(
+    val text: String,
+    val segments: List<KaraokeSegment>
+)
+
+private fun buildKaraokeSweepModel(
+    line: LyricLine,
+    displayMode: LyricDisplayMode
+): KaraokeSweepModel {
+    if (displayMode == LyricDisplayMode.ROMANIZED) {
+        if (line.tokens.any { it.romanized != null || it.isMorphemeInterior }) {
+            var pendingMorphemeStartMs: Long? = null
+            val sb = StringBuilder()
+            val segments = ArrayList<KaraokeSegment>(line.tokens.size)
+            line.tokens.forEachIndexed { index, token ->
+                val piece = token.romanized ?: if (token.isMorphemeInterior) null else token.text
+                if (piece == null) {
+                    if (pendingMorphemeStartMs == null) {
+                        pendingMorphemeStartMs = token.timestampMs
+                    }
+                    return@forEachIndexed
+                }
+
+                val startMs = pendingMorphemeStartMs ?: token.timestampMs
+                pendingMorphemeStartMs = null
+                val endMs = resolveTokenEndMs(line.tokens, index, line.vocalEndMs).coerceAtLeast(startMs + 1L)
+                val startIdx = sb.length
+                sb.append(piece)
+                val endIdx = sb.length
+                if (endIdx > startIdx) {
+                    segments.add(KaraokeSegment(startIdx, endIdx, startMs, endMs))
+                }
+                if (index < line.tokens.lastIndex && !token.isMorphemeInterior) {
+                    sb.append(' ')
+                }
+            }
+            if (sb.isNotBlank()) {
+                return KaraokeSweepModel(sb.toString(), segments)
+            }
+        }
+
+        val romanized = line.resolvedRomanizedText()
+        if (!romanized.isNullOrBlank()) {
+            return if (line.tokens.isNotEmpty()) {
+                KaraokeSweepModel(
+                    text = romanized,
+                    segments = listOf(KaraokeSegment(0, romanized.length, 0L, 0L, useLineTokenProgress = true))
+                )
+            } else {
+                KaraokeSweepModel(romanized, emptyList())
+            }
+        }
+    }
+
+    if (line.tokens.isNotEmpty()) {
+        val sb = StringBuilder()
+        val segments = ArrayList<KaraokeSegment>(line.tokens.size)
+        line.tokens.forEachIndexed { index, token ->
+            val startMs = token.timestampMs
+            val endMs = resolveTokenEndMs(line.tokens, index, line.vocalEndMs)
+            val startIdx = sb.length
+            sb.append(token.text)
+            val endIdx = sb.length
+            if (endIdx > startIdx) {
+                segments.add(KaraokeSegment(startIdx, endIdx, startMs, endMs))
+            }
+        }
+        return KaraokeSweepModel(sb.toString(), segments)
+    }
+
+    return KaraokeSweepModel(line.originalLyricText(), emptyList())
+}
+
+private fun Modifier.karaokeSweepOverlay(
+    model: KaraokeSweepModel,
+    line: LyricLine,
+    smoothPositionState: State<Long>,
+    activeColor: Color,
+    textLayoutProvider: () -> TextLayoutResult?
+): Modifier = drawWithContent {
+    drawContent()
+    val layout = textLayoutProvider() ?: return@drawWithContent
+    if (model.segments.isEmpty()) return@drawWithContent
+
+    val posMs = smoothPositionState.value
+    val lineCount = layout.lineCount
+    for (lineIdx in 0 until lineCount) {
+        val lineStart = layout.getLineStart(lineIdx)
+        val lineEnd = layout.getLineEnd(lineIdx, visibleEnd = true)
+        if (lineEnd <= lineStart) continue
+        val lineTop = layout.getLineTop(lineIdx)
+        val lineBottom = layout.getLineBottom(lineIdx)
+
+        for (segIdx in model.segments.indices) {
+            val seg = model.segments[segIdx]
+            val overlapStart = maxOf(seg.startIndex, lineStart)
+            val overlapEnd = minOf(seg.endIndex, lineEnd)
+            if (overlapStart >= overlapEnd) continue
+
+            val progress = if (seg.useLineTokenProgress) {
+                computeLineProgressFromTokens(line.tokens, posMs, line.vocalEndMs)
+            } else {
+                tokenSweepProgress(posMs, seg.startMs, seg.endMs)
+            }
+            if (progress <= 0f) continue
+
+            val startX = layout.getHorizontalPosition(overlapStart, usePrimaryDirection = true)
+            val endX = if (overlapEnd < lineEnd) {
+                layout.getHorizontalPosition(overlapEnd, usePrimaryDirection = true)
+            } else {
+                layout.getLineRight(lineIdx)
+            }
+            val leftX = minOf(startX, endX)
+            val rightX = maxOf(startX, endX)
+            val segLen = (seg.endIndex - seg.startIndex).coerceAtLeast(1)
+            val sweepCharPos = seg.startIndex + progress * segLen
+            val localProgress = ((sweepCharPos - overlapStart) / (overlapEnd - overlapStart).toFloat()).coerceIn(0f, 1f)
+            if (localProgress <= 0f) continue
+
+            val sweepRight = if (startX <= endX) {
+                leftX + (rightX - leftX) * localProgress
+            } else {
+                rightX - (rightX - leftX) * localProgress
+            }
+            val clipLeft = if (startX <= endX) leftX else sweepRight
+            val clipRight = if (startX <= endX) sweepRight else rightX
+
+            if (clipRight > clipLeft) {
+                clipRect(left = clipLeft, top = lineTop, right = clipRight, bottom = lineBottom) {
+                    layout.multiParagraph.paint(drawContext.canvas, color = activeColor)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun KaraokeLyricLineText(
     line: LyricLine,
@@ -388,34 +542,63 @@ private fun KaraokeLyricLineText(
         )
     }
 
-    val quantizeStepMs = if (LocalLowDeviceMode.current) 100L else 50L
-    val quantizedPositionState = remember(smoothPositionState, quantizeStepMs) {
-        derivedStateOf { (smoothPositionState.value / quantizeStepMs) * quantizeStepMs }
-    }
-    val annotatedText by remember(line, displayMode, quantizedPositionState) {
-        derivedStateOf {
-            buildLyricAnnotatedString(
-                line = line,
-                currentPositionMs = quantizedPositionState.value,
-                activeColor = Color.White,
-                inactiveColor = Color.White.copy(alpha = 0.45f),
-                displayMode = displayMode
-            )
-        }
-    }
+    val activeColor = Color.White
+    val inactiveColor = remember { Color.White.copy(alpha = 0.45f) }
+    val model = remember(line, displayMode) { buildKaraokeSweepModel(line, displayMode) }
+    var textLayoutResult by remember(model) { mutableStateOf<TextLayoutResult?>(null) }
+
     Text(
-        text = annotatedText,
+        text = model.text,
+        color = if (model.segments.isEmpty()) activeColor else inactiveColor,
         style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold),
         textAlign = TextAlign.Start,
         lineHeight = 30.sp,
-        modifier = Modifier.graphicsLayer {
-            val t = activationAnim.value
-            alpha = 0.85f + 0.15f * t
-            val s = 0.985f + 0.015f * t
-            scaleX = s
-            scaleY = s
-            transformOrigin = TransformOrigin(0f, 0.5f)
-        }
+        onTextLayout = { textLayoutResult = it },
+        modifier = Modifier
+            .graphicsLayer {
+                val t = activationAnim.value
+                alpha = 0.85f + 0.15f * t
+                val s = 0.985f + 0.015f * t
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
+            .karaokeSweepOverlay(
+                model = model,
+                line = line,
+                smoothPositionState = smoothPositionState,
+                activeColor = activeColor,
+                textLayoutProvider = { textLayoutResult }
+            )
+    )
+}
+
+@Composable
+private fun KaraokeSecondaryLyricText(
+    line: LyricLine,
+    smoothPositionState: State<Long>,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Start
+) {
+    val secondaryActiveColor = remember { Color(0xFF64B5F6) }
+    val secondaryInactiveColor = remember { Color(0xFF64B5F6).copy(alpha = 0.42f) }
+    val model = remember(line) { buildKaraokeSweepModel(line, LyricDisplayMode.ROMANIZED) }
+    var textLayoutResult by remember(model) { mutableStateOf<TextLayoutResult?>(null) }
+
+    Text(
+        text = model.text,
+        color = if (model.segments.isEmpty()) secondaryActiveColor else secondaryInactiveColor,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        textAlign = textAlign,
+        onTextLayout = { textLayoutResult = it },
+        modifier = modifier.karaokeSweepOverlay(
+            model = model,
+            line = line,
+            smoothPositionState = smoothPositionState,
+            activeColor = secondaryActiveColor,
+            textLayoutProvider = { textLayoutResult }
+        )
     )
 }
 
@@ -434,35 +617,34 @@ private fun KaraokePreviewText(
         )
     }
 
-    val quantizeStepMs = if (LocalLowDeviceMode.current) 100L else 50L
-    val quantizedPositionState = remember(smoothPositionState, quantizeStepMs) {
-        derivedStateOf { (smoothPositionState.value / quantizeStepMs) * quantizeStepMs }
-    }
-    val annotatedText by remember(line, displayMode, quantizedPositionState) {
-        derivedStateOf {
-            buildLyricAnnotatedString(
-                line = line,
-                currentPositionMs = quantizedPositionState.value,
-                activeColor = Color.White,
-                inactiveColor = Color.White.copy(alpha = 0.5f),
-                displayMode = displayMode
-            )
-        }
-    }
+    val activeColor = Color.White
+    val inactiveColor = remember { Color.White.copy(alpha = 0.5f) }
+    val model = remember(line, displayMode) { buildKaraokeSweepModel(line, displayMode) }
+    var textLayoutResult by remember(model) { mutableStateOf<TextLayoutResult?>(null) }
+
     Text(
-        text = annotatedText,
+        text = model.text,
         textAlign = TextAlign.Center,
         style = MaterialTheme.typography.bodyLarge,
         fontWeight = FontWeight.Bold,
-        color = Color.White,
-        modifier = Modifier.graphicsLayer {
-            val t = activationAnim.value
-            alpha = 0.85f + 0.15f * t
-            val s = 0.98f + 0.02f * t
-            scaleX = s
-            scaleY = s
-            transformOrigin = TransformOrigin.Center
-        }
+        color = if (model.segments.isEmpty()) activeColor else inactiveColor,
+        onTextLayout = { textLayoutResult = it },
+        modifier = Modifier
+            .graphicsLayer {
+                val t = activationAnim.value
+                alpha = 0.85f + 0.15f * t
+                val s = 0.98f + 0.02f * t
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin.Center
+            }
+            .karaokeSweepOverlay(
+                model = model,
+                line = line,
+                smoothPositionState = smoothPositionState,
+                activeColor = activeColor,
+                textLayoutProvider = { textLayoutResult }
+            )
     )
 }
 
@@ -582,11 +764,21 @@ internal fun LyricsPreviewSection(
                                 color = Color.White
                             )
                         } else {
-                            // Romaji mode or Original mode: use isolated karaoke composable
+                            if (mode == LyricDisplayMode.ROMANIZED &&
+                                (!line.resolvedRomanizedText().isNullOrBlank() || line.tokens.any { it.romanized != null })
+                            ) {
+                                KaraokeSecondaryLyricText(
+                                    line = line,
+                                    smoothPositionState = smoothPositionState,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
+                            // Lirik utama tetap memakai teks asli (JP)
                             KaraokePreviewText(
                                 line = line,
                                 smoothPositionState = smoothPositionState,
-                                displayMode = mode
+                                displayMode = LyricDisplayMode.ORIGINAL
                             )
                         }
                     }

@@ -222,7 +222,7 @@ internal fun SearchContent(
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(searchState.recentSearches, key = { it }) { term ->
+                            items(searchState.recentSearches, key = { it }, contentType = { "recent_search" }) { term ->
                                 FilterChip(
                                     selected = false,
                                     onClick = {
@@ -268,7 +268,7 @@ internal fun SearchContent(
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(SearchScopeFilter.entries) { _, filter ->
+                        itemsIndexed(SearchScopeFilter.entries, key = { _, filter -> filter.name }, contentType = { _, _ -> "scope_filter" }) { _, filter ->
                             val selected = searchState.scope == filter
                             FilterChip(
                                 selected = selected,
@@ -305,15 +305,15 @@ internal fun SearchContent(
                 }
             }
 
+            val resultsShape = remember { RoundedCornerShape(24.dp) }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(24.dp),
+                shape = resultsShape,
                 tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(bottom = 16.dp)
-                    .clip(RoundedCornerShape(24.dp))
             ) {
                 when {
                     isLoading && searchState.results.isEmpty() -> {

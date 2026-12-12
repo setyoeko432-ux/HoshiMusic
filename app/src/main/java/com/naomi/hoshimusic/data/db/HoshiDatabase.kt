@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [SongEntity::class, LyricsCacheEntity::class, TranslationOverrideEntity::class, SongAiTags::class], 
-    version = 13, 
+    entities = [SongEntity::class, LyricsCacheEntity::class, TranslationOverrideEntity::class, SongAiTags::class, ListeningHistoryEntity::class], 
+    version = 14, 
     exportSchema = true
 )
 abstract class HoshiDatabase : RoomDatabase() {
@@ -17,6 +17,7 @@ abstract class HoshiDatabase : RoomDatabase() {
     abstract fun lyricsDao(): LyricsDao
     abstract fun translationOverrideDao(): TranslationOverrideDao
     abstract fun aiTagsDao(): AiTagsDao
+    abstract fun listeningHistoryDao(): ListeningHistoryDao
 
     companion object {
         @Volatile
@@ -125,6 +126,24 @@ abstract class HoshiDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `listening_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `mediaId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `genre` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `playedAtMs` INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_listening_history_playedAtMs` ON `listening_history` (`playedAtMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_listening_history_mediaId` ON `listening_history` (`mediaId`)")
+            }
+        }
+
         fun getDatabase(context: Context): HoshiDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -132,7 +151,7 @@ abstract class HoshiDatabase : RoomDatabase() {
                     HoshiDatabase::class.java,
                     "hoshi_music_db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                 // Hapus destructive migration untuk melindungi statistik pengguna
                 .build()
                 INSTANCE = instance

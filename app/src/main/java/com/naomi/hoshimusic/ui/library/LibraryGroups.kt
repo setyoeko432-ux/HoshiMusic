@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,12 +55,12 @@ internal fun GroupList(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         items(groups, key = { it.key }, contentType = { "group" }) { group ->
+            val groupShape = remember { RoundedCornerShape(24.dp) }
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = groupShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
                     .combinedClickable(
                         onClick = { onPlayGroup(group) },
                         onLongClick = onLongPressGroup?.let { action ->
@@ -137,7 +138,7 @@ internal fun GroupGrid(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        items(groups, key = { it.key }) { group ->
+        items(groups, key = { it.key }, contentType = { "group_grid" }) { group ->
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,

@@ -17,6 +17,7 @@ import com.naomi.hoshimusic.data.Song
 import com.naomi.hoshimusic.data.UserPreferences
 import com.naomi.hoshimusic.domain.MusicGroup
 import com.naomi.hoshimusic.domain.MusicGrouping
+import com.naomi.hoshimusic.ui.habits.ListeningHabitsAggregator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +49,6 @@ private data class PersistedLibrary(
     val hiddenFolders: Set<String>,
     val playlists: List<LocalPlaylist>,
     val savedQueues: List<SavedQueue>,
-    val filterShortTracks: Boolean,
     val musicFolderUri: String?,
     val totalListeningTimeMs: Long,
 )
@@ -82,7 +82,6 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         preferences.hiddenFolders,
         preferences.playlists,
         preferences.savedQueues,
-        preferences.filterShortTracks,
         preferences.musicFolderUri,
         preferences.totalListeningTimeMs
     ) { args ->
@@ -92,9 +91,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             hiddenFolders = args[1] as Set<String>,
             playlists = args[2] as List<LocalPlaylist>,
             savedQueues = args[3] as List<SavedQueue>,
-            filterShortTracks = args[4] as Boolean,
-            musicFolderUri = args[5] as String?,
-            totalListeningTimeMs = args[6] as Long
+            musicFolderUri = args[4] as String?,
+            totalListeningTimeMs = args[5] as Long
         )
     }
 
@@ -151,11 +149,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             allSongs, saved, statsMap, catalog ->
         var visibleSongs = allSongs.filterNot { it.folder in saved.hiddenFolders }
 
-        val totalBeforeFilter = visibleSongs.size
-        if (saved.filterShortTracks) {
-            visibleSongs = visibleSongs.filter { it.durationMs >= 30_000L }
-        }
-        val hasHiddenByFilter = totalBeforeFilter > visibleSongs.size
+        val hasHiddenByFilter = false
 
         val recentlyPlayed = statsMap.entries
             .filter { it.value.lastPlayedAtMs > 0 }
@@ -194,7 +188,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         )
     }.flowOn(Dispatchers.Default)
 
-    val uiState = combine(derivedLibrary, status) { content, activeStatus ->
+    private val listeningHabitsFlow = repository
+        .observeListeningHistory(System.currentTimeMillis() - 31L * 86_400_000L)
+        .map { events -> ListeningHabitsAggregator.buildSnapshots(events) }
+        .flowOn(Dispatchers.Default)
+
+    val uiState = combine(derivedLibrary, status, listeningHabitsFlow) { content, activeStatus, habits ->
         LibraryUiState(
             songs = content.songs,
             filteredSongs = content.visibleSongs,
@@ -214,7 +213,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             folderGroups = content.folderGroups,
             favoriteSongs = content.favoriteSongs,
             totalListeningTimeMs = content.saved.totalListeningTimeMs,
-            filterShortTracks = content.saved.filterShortTracks,
+            listeningHabits = habits,
             selectedMusicFolder = content.saved.musicFolderUri,
             query = activeStatus.query,
             isLoading = activeStatus.isLoading,
@@ -305,9 +304,6 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }
     fun toggleFavorite(songId: String) { viewModelScope.launch { preferences.toggleFavorite(songId) } }
 
-    fun setFilterShortTracks(enabled: Boolean) {
-        viewModelScope.launch { preferences.setFilterShortTracks(enabled) }
-    }
 
     fun onSelectMusicFolder(uri: String?) {
         viewModelScope.launch { 

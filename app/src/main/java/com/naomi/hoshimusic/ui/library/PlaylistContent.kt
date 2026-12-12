@@ -25,7 +25,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -339,8 +342,17 @@ internal fun PlaylistDetail(
                 .heightIn(min = 210.dp)
         ) {
             if (headerImageModel != null) {
+                val context = LocalContext.current
+                val headerRequest = remember(context, headerImageModel) {
+                    ImageRequest.Builder(context)
+                        .data(headerImageModel)
+                        .size(800, 450)
+                        .precision(Precision.INEXACT)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = headerImageModel,
+                    model = headerRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

@@ -104,7 +104,7 @@ fun Artwork(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
+            .clip(remember(cornerRadius) { RoundedCornerShape(cornerRadius) })
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
@@ -156,7 +156,7 @@ fun Artwork(
     BoxWithConstraints(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(cornerRadius))
+            .clip(remember(cornerRadius) { RoundedCornerShape(cornerRadius) })
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
@@ -373,8 +373,8 @@ internal fun MosaicPlaylistArtwork(
     cornerRadius: androidx.compose.ui.unit.Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
-    val distinct = artworks.filterNotNull().take(4)
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(cornerRadius)
+    val distinct = remember(artworks) { artworks.filterNotNull().take(4) }
+    val shape = remember(cornerRadius) { androidx.compose.foundation.shape.RoundedCornerShape(cornerRadius) }
     androidx.compose.material3.Surface(
         shape = shape,
         color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,

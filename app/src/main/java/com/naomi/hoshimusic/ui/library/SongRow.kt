@@ -95,10 +95,14 @@ internal fun SongRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 2.dp)
-            .clip(rowShape)
-            .background(
-                if (swipeDirection != 0) MaterialTheme.colorScheme.surfaceContainerHigh
-                else Color.Transparent
+            .then(
+                if (swipeDirection != 0) {
+                    Modifier
+                        .clip(rowShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                } else {
+                    Modifier
+                }
             )
     ) {
         if (swipeDirection != 0) {
@@ -203,8 +207,7 @@ internal fun SongRow(
                 .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val artworkModifier = Modifier.clip(RoundedCornerShape(15.dp))
-            Artwork(song.artworkUri, 52.dp, 15.dp, modifier = artworkModifier)
+            Artwork(song.artworkUri, 52.dp, 15.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(

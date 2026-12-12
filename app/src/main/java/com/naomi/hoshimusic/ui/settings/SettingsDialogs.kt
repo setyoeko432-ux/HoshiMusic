@@ -98,109 +98,6 @@ private fun SpatialOption(title: String, description: String, selected: Boolean,
 }
 
 @Composable
-internal fun PeqProfileDialog(
-    profiles: List<PeqProfile>,
-    activeId: String,
-    onSelect: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onImport: (List<PeqBand>, Float, String) -> Unit,
-    onDismiss: () -> Unit,
-    peqEnabled: Boolean? = null,
-    onTogglePeq: ((Boolean) -> Unit)? = null,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var importError by remember { mutableStateOf<String?>(null) }
-
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
-                    val stream = context.contentResolver.openInputStream(uri)
-                    val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) }
-                    val result = text?.let(DspPresets::parseAutoEq)
-                    val bands = result?.first.orEmpty()
-                    val preamp = result?.second ?: 0f
-                    if (bands.isEmpty()) null else Triple(bands, preamp, queryDisplayName(context, uri))
-                }.getOrNull()
-            }
-            when {
-                outcome == null -> importError = "File tidak dapat dibaca / tidak ada band PEQ valid."
-                else -> onImport(outcome.first, outcome.second, outcome.third)
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurface,
-        title = { Text("Koreksi Headphone (AutoEq)", fontWeight = FontWeight.Bold) },
-        text = {
-            LazyColumn {
-                if (peqEnabled != null && onTogglePeq != null) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Aktifkan Koreksi (PEQ)", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-                            Switch(checked = peqEnabled, onCheckedChange = onTogglePeq)
-                        }
-                    }
-                }
-                if (profiles.isEmpty()) {
-                    item {
-                        Text("Belum ada profil. Impor hasil AutoEq (.txt) untuk headphone Anda.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(8.dp))
-                    }
-                } else {
-                    item {
-                        DspPresetRow(
-                            title = "Nonaktif",
-                            subtitle = "Matikan koreksi headphone",
-                            selected = activeId.isBlank() || peqEnabled == false,
-                            onClick = { onSelect("") }
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-                }
-                items(profiles, key = { it.id }) { profile ->
-                    DspPresetRow(
-                        title = profile.name,
-                        subtitle = "${profile.bands.size} band PEQ",
-                        selected = activeId == profile.id && peqEnabled != false,
-                        onClick = { onSelect(profile.id) },
-                        onDelete = { onDelete(profile.id) }
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                item {
-                    importError?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    TextButton(onClick = { importLauncher.launch(arrayOf("text/*")) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Impor file .txt")
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } }
-    )
-}
-
-private fun queryDisplayName(context: android.content.Context, uri: android.net.Uri): String = runCatching {
-    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-        if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
-    }
-}.getOrNull()?.removeSuffix(".txt")?.ifBlank { null } ?: "Profil PEQ"
-
-@Composable
 internal fun BtGuardModeDialog(currentMode: Int, onSelect: (Int) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, titleContentColor = MaterialTheme.colorScheme.onSurface, textContentColor = MaterialTheme.colorScheme.onSurface, title = { Text("BT Clarity Guard", fontWeight = FontWeight.Bold) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -228,31 +125,6 @@ private fun BtGuardOption(title: String, description: String, selected: Boolean,
 }
 
 @Composable
-internal fun LyricPriorityDialog(currentPriority: LyricSourcePriority, onSelect: (LyricSourcePriority) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, titleContentColor = MaterialTheme.colorScheme.onSurface, textContentColor = MaterialTheme.colorScheme.onSurface, title = { Text("Prioritas Sumber Lirik", fontWeight = FontWeight.Bold) }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                LyricPriorityOption(title = "File LRC Eksternal Pertama", description = "Mencari file .lrc di folder lagu.", selected = currentPriority == LyricSourcePriority.EXTERNAL_FIRST, onClick = { onSelect(LyricSourcePriority.EXTERNAL_FIRST) })
-                Spacer(Modifier.height(12.dp))
-                LyricPriorityOption(title = "Metadata Internal Pertama", description = "Menggunakan lirik yang tertanam di file.", selected = currentPriority == LyricSourcePriority.METADATA_FIRST, onClick = { onSelect(LyricSourcePriority.METADATA_FIRST) })
-            }
-        }, confirmButton = { TextButton(onClick = onDismiss) { Text("Batal") } })
-}
-
-@Composable
-private fun LyricPriorityOption(title: String, description: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(modifier = Modifier.fillMaxWidth().selectable(selected = selected, onClick = onClick, role = Role.RadioButton), shape = MaterialTheme.shapes.medium, color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary, unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant))
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun DspPresetDialog(
     selectedId: String,
     customs: List<CustomDspPreset>,
@@ -267,7 +139,7 @@ internal fun DspPresetDialog(
                 Text("Bawaan", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
             }
-            items(DspPresets.BUILTINS, key = { it.id }) { preset ->
+            items(DspPresets.BUILTINS, key = { it.id }, contentType = { "builtin_preset" }) { preset ->
                 DspPresetRow(title = preset.title, subtitle = preset.subtitle, selected = selectedId == preset.id, onClick = { onSelect(preset.id) })
                 Spacer(Modifier.height(8.dp))
             }
@@ -277,7 +149,7 @@ internal fun DspPresetDialog(
                     Text("Kustom", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                 }
-                items(customs, key = { it.id }) { preset ->
+                items(customs, key = { it.id }, contentType = { "custom_preset" }) { preset ->
                     DspPresetRow(title = preset.title, subtitle = "Preset buatan sendiri", selected = selectedId == preset.id, onClick = { onSelect(preset.id) }, onDelete = { onDelete(preset.id) })
                     Spacer(Modifier.height(8.dp))
                 }
@@ -363,7 +235,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
         title = { Text("Catatan Perubahan (Patch Notes)", fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn {
-                item {
+                item(key = "patch_148", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.4.8",
                         notes = listOf(
@@ -379,7 +251,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_147", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.4.7",
                         notes = listOf(
@@ -399,7 +271,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_146", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.4.6",
                         notes = listOf(
@@ -419,7 +291,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_145", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.4.5",
                         notes = listOf(
@@ -431,7 +303,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_144", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.4.4",
                         notes = listOf(
@@ -446,7 +318,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_143", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.4.3",
                         notes = listOf(
@@ -459,7 +331,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_142", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.4.2",
                         notes = listOf(
@@ -469,7 +341,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_140", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.4.0 - 1.4.1",
                         notes = listOf(
@@ -479,7 +351,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_13x", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.3.x Series",
                         notes = listOf(
@@ -490,7 +362,7 @@ internal fun PatchNotesDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                item {
+                item(key = "patch_12x", contentType = "patch_note") {
                     PatchVersionSection(
                         version = "1.2.x Series",
                         notes = listOf(

@@ -7,6 +7,8 @@ import com.naomi.hoshimusic.data.PlayStat
 import com.naomi.hoshimusic.data.SavedQueue
 import com.naomi.hoshimusic.data.Song
 import com.naomi.hoshimusic.domain.MusicGroup
+import com.naomi.hoshimusic.ui.habits.HabitsRange
+import com.naomi.hoshimusic.ui.habits.HabitsSnapshot
 
 @Immutable
 internal data class LibraryUiState(
@@ -28,7 +30,7 @@ internal data class LibraryUiState(
     val folderGroups: List<MusicGroup> = emptyList(),
     val favoriteSongs: List<Song> = emptyList(),
     val totalListeningTimeMs: Long = 0L,
-    val filterShortTracks: Boolean = false,
+    val listeningHabits: Map<HabitsRange, HabitsSnapshot> = emptyMap(),
     val selectedMusicFolder: String? = null,
     val query: String = "",
     val isLoading: Boolean = false,

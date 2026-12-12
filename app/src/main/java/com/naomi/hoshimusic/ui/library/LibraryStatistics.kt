@@ -51,11 +51,11 @@ internal fun StatsScreen(
     ) {
         item(key = "stats_summary", contentType = "summary") {
             Row(
-                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                MetricCard("Total putar", totalPlays.toString(), Icons.Rounded.BarChart, Modifier.weight(1f).fillMaxHeight())
-                MetricCard("Waktu", formatDuration(listeningMs), Icons.Rounded.Schedule, Modifier.weight(1f).fillMaxHeight())
+                MetricCard("Total putar", totalPlays.toString(), Icons.Rounded.BarChart, Modifier.weight(1f).heightIn(min = 128.dp))
+                MetricCard("Waktu", formatDuration(listeningMs), Icons.Rounded.Schedule, Modifier.weight(1f).heightIn(min = 128.dp))
             }
             Spacer(Modifier.height(12.dp))
             Text("Paling sering diputar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)

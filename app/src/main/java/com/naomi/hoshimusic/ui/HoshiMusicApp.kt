@@ -22,11 +22,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.naomi.hoshimusic.data.*
+import com.naomi.hoshimusic.playback.AudioSignalPathState
 import com.naomi.hoshimusic.ui.components.FastBlurMiniPlayer
 import com.naomi.hoshimusic.ui.library.*
 import com.naomi.hoshimusic.ui.settings.TranslationWorkbenchScreen
@@ -39,6 +41,8 @@ import com.naomi.hoshimusic.ui.navigation.TopSearchPillButton
 import com.naomi.hoshimusic.ui.player.ForcedLandscapeScreen
 import com.naomi.hoshimusic.ui.player.NowPlayingScreen
 import com.naomi.hoshimusic.ui.util.LockScreenOrientation
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @androidx.media3.common.util.UnstableApi
@@ -71,7 +75,6 @@ internal fun HoshiMusicApp(
     onSaveQueue: (String, List<String>) -> Unit,
     onDeleteSavedQueue: (String) -> Unit,
     onNoticeShown: () -> Unit,
-    onSetLyricPriority: (LyricSourcePriority) -> Unit,
     onSetGaplessEnabled: (Boolean) -> Unit,
     onSetNormalizationEnabled: (Boolean) -> Unit,
     onSetAppTheme: (Int) -> Unit,
@@ -79,7 +82,6 @@ internal fun HoshiMusicApp(
     onSetTranslationMode: (Boolean) -> Unit,
     translationMode: Boolean,
     onSelectMusicFolder: () -> Unit,
-    onSetFilterShortTracks: (Boolean) -> Unit,
     onPlaySongs: (List<Song>, Int) -> Unit,
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
@@ -102,21 +104,52 @@ internal fun HoshiMusicApp(
     onSelectBtGuardMode: (Int) -> Unit,
     ambienceEnabled: Boolean,
     onToggleAmbience: (Boolean) -> Unit,
-    preampDb: Float,
-    onSetPreampDb: (Float) -> Unit,
     spatialAudioEnabled: Boolean,
     onToggleSpatialAudio: (Boolean) -> Unit,
     spatialAudioPreset: Int,
     onSelectSpatialAudioPreset: (Int) -> Unit,
-    peqProfiles: List<PeqProfile>,
-    activePeqProfileId: String,
-    onSelectPeqProfile: (String) -> Unit,
-    onSavePeqProfile: (List<PeqBand>, Float, String) -> Unit,
-    onDeletePeqProfile: (String) -> Unit,
     routeProfiles: Map<String, String>,
     onClearRouteProfiles: () -> Unit,
 ) {
-    val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+    val shellPlaybackFlow = remember(playbackViewModel) {
+        playbackViewModel.uiState.map { s ->
+            s.copy(
+                title = "",
+                artist = "",
+                artworkUri = null,
+                isPlaying = false,
+                durationMs = 0L,
+                shuffleEnabled = false,
+                repeatMode = 0,
+                playbackSpeed = 1f,
+                outputVolume = 1f,
+                lyrics = com.naomi.hoshimusic.data.LyricsResult(),
+                queueSongs = emptyList(),
+                queueMediaIds = emptyList(),
+                currentQueueIndex = 0,
+                signalPath = AudioSignalPathState()
+            )
+        }.distinctUntilChanged()
+    }
+    val playbackState by shellPlaybackFlow.collectAsStateWithLifecycle(
+        initialValue = playbackViewModel.uiState.value.copy(
+            title = "",
+            artist = "",
+            artworkUri = null,
+            isPlaying = false,
+            durationMs = 0L,
+            shuffleEnabled = false,
+            repeatMode = 0,
+            playbackSpeed = 1f,
+            outputVolume = 1f,
+            lyrics = com.naomi.hoshimusic.data.LyricsResult(),
+            queueSongs = emptyList(),
+            queueMediaIds = emptyList(),
+            currentQueueIndex = 0,
+            signalPath = AudioSignalPathState()
+
+        )
+    )
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var activeMainScreen by rememberSaveable { mutableStateOf(MainScreen.Home) }
     var activePlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -125,7 +158,6 @@ internal fun HoshiMusicApp(
     val homeListState = rememberLazyListState()
     val playlistDetailListState = rememberLazyListState()
     var isMiniPlayerDismissed by remember { mutableStateOf(false) }
-    val aiTaggingEnabled by playbackViewModel.preferencesRef.aiTaggingEnabled.collectAsStateWithLifecycle(initialValue = true)
     val coroutineScope = rememberCoroutineScope()
 
     val onShowMiniPlayer = { isMiniPlayerDismissed = false }
@@ -142,8 +174,9 @@ internal fun HoshiMusicApp(
     CompositionLocalProvider(LocalLowDeviceMode provides playbackState.lowDeviceFeatureEnabled) {
         if (playbackState.landscapeDualPaneEnabled) {
             LockScreenOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-            val queueEntries = remember(playbackState.queueSongs) {
-                playbackState.queueSongs.mapIndexed { index, song -> index to song }
+            val fullPlaybackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+            val queueEntries = remember(fullPlaybackState.queueSongs) {
+                fullPlaybackState.queueSongs.mapIndexed { index, song -> index to song }
             }
             ForcedLandscapeScreen(
                 viewModel = playbackViewModel,
@@ -258,7 +291,6 @@ internal fun HoshiMusicApp(
                             onImportPlaylist = onImportPlaylist,
                             onExportPlaylist = onExportPlaylist,
                             onDeleteSavedQueue = onDeleteSavedQueue,
-                            onSetLyricPriority = onSetLyricPriority,
                             onSetGaplessEnabled = onSetGaplessEnabled,
                             onSetNormalizationEnabled = onSetNormalizationEnabled,
                             onSetAppTheme = onSetAppTheme,
@@ -266,13 +298,13 @@ internal fun HoshiMusicApp(
                             onSetTranslationMode = onSetTranslationMode,
                             translationMode = translationMode,
                             onSelectMusicFolder = onSelectMusicFolder,
-                            onSetFilterShortTracks = onSetFilterShortTracks,
                             onPlaySongs = { songs, index ->
                                 val selectedId = songs.getOrNull(index)?.stableId
-                                val sameQueueContext = playbackState.queueMediaIds.size == songs.size &&
-                                    playbackState.currentQueueIndex == index &&
-                                    songs.indices.all { i -> playbackState.queueMediaIds[i] == songs[i].stableId }
-                                if (selectedId != null && selectedId == playbackState.mediaId && sameQueueContext) {
+                                val livePlayback = playbackViewModel.uiState.value
+                                val sameQueueContext = livePlayback.queueMediaIds.size == songs.size &&
+                                    livePlayback.currentQueueIndex == index &&
+                                    songs.indices.all { i -> livePlayback.queueMediaIds[i] == songs[i].stableId }
+                                if (selectedId != null && selectedId == livePlayback.mediaId && sameQueueContext) {
                                     onShowMiniPlayer()
                                     showPlayer = true // [V18]: Smart Action - Open full player on same-song tap
                                 } else {
@@ -301,25 +333,12 @@ internal fun HoshiMusicApp(
                             onSelectBtGuardMode = onSelectBtGuardMode,
                             ambienceEnabled = ambienceEnabled,
                             onToggleAmbience = onToggleAmbience,
-                            preampDb = preampDb,
-                            onSetPreampDb = onSetPreampDb,
                             spatialAudioEnabled = spatialAudioEnabled,
                             onToggleSpatialAudio = onToggleSpatialAudio,
                             spatialAudioPreset = spatialAudioPreset,
                             onSelectSpatialAudioPreset = onSelectSpatialAudioPreset,
-                            peqProfiles = peqProfiles,
-                            activePeqProfileId = activePeqProfileId,
-                            onSelectPeqProfile = onSelectPeqProfile,
-                            onSavePeqProfile = onSavePeqProfile,
-                            onDeletePeqProfile = onDeletePeqProfile,
                             routeProfiles = routeProfiles,
                             onClearRouteProfiles = onClearRouteProfiles,
-                            aiTaggingEnabled = aiTaggingEnabled,
-                            onToggleAiTagging = { enabled ->
-                                coroutineScope.launch {
-                                    playbackViewModel.preferencesRef.setAiTaggingEnabled(enabled)
-                                }
-                            },
                             onToggleLandscapeDualPane = { playbackViewModel.setLandscapeDualPaneEnabled(it) }
                         )
                     }
@@ -385,7 +404,6 @@ private fun LibraryHome(
     onImportPlaylist: () -> Unit,
     onExportPlaylist: (LocalPlaylist) -> Unit,
     onDeleteSavedQueue: (String) -> Unit,
-    onSetLyricPriority: (LyricSourcePriority) -> Unit,
     onSetGaplessEnabled: (Boolean) -> Unit,
     onSetNormalizationEnabled: (Boolean) -> Unit,
     onSetAppTheme: (Int) -> Unit,
@@ -393,7 +411,6 @@ private fun LibraryHome(
     onSetTranslationMode: (Boolean) -> Unit,
     translationMode: Boolean,
     onSelectMusicFolder: () -> Unit,
-    onSetFilterShortTracks: (Boolean) -> Unit,
     onPlaySongs: (List<Song>, Int) -> Unit,
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
@@ -413,25 +430,23 @@ private fun LibraryHome(
     onSelectBtGuardMode: (Int) -> Unit,
     ambienceEnabled: Boolean,
     onToggleAmbience: (Boolean) -> Unit,
-    preampDb: Float,
-    onSetPreampDb: (Float) -> Unit,
     spatialAudioEnabled: Boolean,
     onToggleSpatialAudio: (Boolean) -> Unit,
     spatialAudioPreset: Int,
     onSelectSpatialAudioPreset: (Int) -> Unit,
-    peqProfiles: List<PeqProfile>,
-    activePeqProfileId: String,
-    onSelectPeqProfile: (String) -> Unit,
-    onSavePeqProfile: (List<PeqBand>, Float, String) -> Unit,
-    onDeletePeqProfile: (String) -> Unit,
     routeProfiles: Map<String, String>,
     onClearRouteProfiles: () -> Unit,
-    aiTaggingEnabled: Boolean,
-    onToggleAiTagging: (Boolean) -> Unit,
     onToggleLandscapeDualPane: (Boolean) -> Unit,
 ) {
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var previousTabBeforeSettings by rememberSaveable { mutableStateOf(MainScreen.Home) }
+    var selectedSettingsCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+
+    LaunchedEffect(activeMainScreen) {
+        if (activeMainScreen != MainScreen.Settings && activeMainScreen != MainScreen.TranslationWorkbench) {
+            selectedSettingsCategory = null
+        }
+    }
     var actionSong by remember { mutableStateOf<Song?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var seededPlaylistSong by remember { mutableStateOf<Song?>(null) }
@@ -454,7 +469,13 @@ private fun LibraryHome(
     BackHandler(enabled = !showSearch && activeMainScreen != MainScreen.Home) {
         when (activeMainScreen) {
             MainScreen.TranslationWorkbench -> onActiveMainScreenChange(MainScreen.Settings)
-            MainScreen.Settings -> onActiveMainScreenChange(previousTabBeforeSettings)
+            MainScreen.Settings -> {
+                if (selectedSettingsCategory != null) {
+                    selectedSettingsCategory = null
+                } else {
+                    onActiveMainScreenChange(previousTabBeforeSettings)
+                }
+            }
             else -> onActiveMainScreenChange(MainScreen.Home)
         }
     }
@@ -466,8 +487,9 @@ private fun LibraryHome(
     val isMiniPlayerVisible = playbackState.mediaId != null && !isMiniPlayerDismissed
     val isLowDevice = LocalLowDeviceMode.current
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp && !playbackState.landscapeDualPaneEnabled && !hideBars
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    Box(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = screenWidthDp >= 600.dp && !playbackState.landscapeDualPaneEnabled && !hideBars
         Scaffold(
             topBar = {
                 if (!hideBars) {
@@ -483,7 +505,13 @@ private fun LibraryHome(
                         onBackClick = {
                             when (activeMainScreen) {
                                 MainScreen.TranslationWorkbench -> onActiveMainScreenChange(MainScreen.Settings)
-                                MainScreen.Settings -> onActiveMainScreenChange(previousTabBeforeSettings)
+                                MainScreen.Settings -> {
+                                    if (selectedSettingsCategory != null) {
+                                        selectedSettingsCategory = null
+                                    } else {
+                                        onActiveMainScreenChange(previousTabBeforeSettings)
+                                    }
+                                }
                                 else -> onActiveMainScreenChange(MainScreen.Home)
                             }
                         }
@@ -595,8 +623,6 @@ private fun LibraryHome(
                         SettingsContent(
                             hasBluetoothPermission = hasBluetoothPermission,
                             onRequestBluetoothPermission = onRequestBluetoothPermission,
-                            lyricPriority = playbackState.lyricPriority,
-                            onSetLyricPriority = onSetLyricPriority,
                             gaplessEnabled = playbackState.gaplessEnabled,
                             onToggleGapless = onSetGaplessEnabled,
                             normalizationEnabled = playbackState.normalizationEnabled,
@@ -609,8 +635,6 @@ private fun LibraryHome(
                             onToggleTranslationMode = onSetTranslationMode,
                             selectedMusicFolder = libraryState.selectedMusicFolder,
                             onSelectMusicFolder = onSelectMusicFolder,
-                            filterShortTracks = libraryState.filterShortTracks,
-                            onToggleFilterShortTracks = onSetFilterShortTracks,
                             landscapeDualPaneEnabled = playbackState.landscapeDualPaneEnabled,
                             onToggleLandscapeDualPane = onToggleLandscapeDualPane,
                             lowDeviceFeatureEnabled = playbackState.lowDeviceFeatureEnabled,
@@ -626,28 +650,21 @@ private fun LibraryHome(
                             onSelectBtGuardMode = onSelectBtGuardMode,
                             ambienceEnabled = ambienceEnabled,
                             onToggleAmbience = onToggleAmbience,
-                            preampDb = preampDb,
-                            onSetPreampDb = onSetPreampDb,
                             spatialAudioEnabled = spatialAudioEnabled,
                             onToggleSpatialAudio = onToggleSpatialAudio,
                             spatialAudioPreset = spatialAudioPreset,
                             onSelectSpatialAudioPreset = onSelectSpatialAudioPreset,
-                            peqProfiles = peqProfiles,
-                            activePeqProfileId = activePeqProfileId,
-                            onSelectPeqProfile = onSelectPeqProfile,
-                            onSavePeqProfile = onSavePeqProfile,
-                            onDeletePeqProfile = onDeletePeqProfile,
                             autoSkipIntroOutro = playbackState.autoSkipIntroOutro,
                             onToggleAutoSkip = { playbackViewModel.setAutoSkipIntroOutro(it) },
                             boutiqueBypassEnabled = playbackState.boutiqueBypassEnabled,
                             onToggleBoutiqueBypass = { playbackViewModel.setBoutiqueBypassEnabled(it) },
                             lowLatencyAudioEnabled = playbackState.lowLatencyAudioEnabled,
                             onToggleLowLatencyAudio = { playbackViewModel.setLowLatencyAudioEnabled(it) },
-                            aiTaggingEnabled = aiTaggingEnabled,
-                            onToggleAiTagging = onToggleAiTagging,
                             routeProfiles = routeProfiles,
                             onClearRouteProfiles = onClearRouteProfiles,
-                            onActiveMainScreenChange = onActiveMainScreenChange
+                            onActiveMainScreenChange = onActiveMainScreenChange,
+                            selectedCategory = selectedSettingsCategory,
+                            onSelectCategory = { selectedSettingsCategory = it }
                         )
                     }
                     MainScreen.TranslationWorkbench -> {

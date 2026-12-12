@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -295,9 +296,12 @@ internal fun ForcedLandscapeScreen(
         ImageRequest.Builder(context)
             .data(state.artworkUri)
             .size(blurSourcePx)
+            .precision(coil.size.Precision.INEXACT)
+            .allowHardware(true)
             .crossfade(false)
             .build()
     }
+    val scrimColor = remember { Color.Black.copy(alpha = 0.65f) }
 
     SharedTransitionLayout {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -312,8 +316,13 @@ internal fun ForcedLandscapeScreen(
                             Modifier.blur(36.dp, BlurredEdgeTreatment.Unbounded)
                         else Modifier
                     )
+                    .drawWithCache {
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(scrimColor)
+                        }
+                    }
             )
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)))
 
             Row(
                 modifier = Modifier

@@ -51,7 +51,7 @@ internal class MediaEnhancementManager(
         enhancementJob = scope.launch {
             val lyrics = lyricsRepository.load(
                 song, 
-                mutableUiState.value.lyricPriority, 
+                com.naomi.hoshimusic.data.LyricSourcePriority.EXTERNAL_FIRST, 
                 mutableUiState.value.romanizationEnabled,
                 mutableUiState.value.translationMode
             )

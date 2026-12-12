@@ -3,7 +3,6 @@ package com.naomi.hoshimusic.data.prefs
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import com.naomi.hoshimusic.data.PeqProfile
 import com.naomi.hoshimusic.playback.dsp.CustomDspPreset
 import com.naomi.hoshimusic.playback.dsp.DspPresets
 import kotlinx.coroutines.flow.Flow
@@ -13,28 +12,10 @@ internal class DspPreferences(private val dataStore: DataStore<Preferences>) {
     val dspEnabled: Flow<Boolean> = dataStore.data.map { it[PreferenceKeys.DspEnabled] ?: false }
     val dspPresetId: Flow<String> = dataStore.data.map { it[PreferenceKeys.DspPresetId] ?: "reference" }
     val customDspPresets: Flow<List<CustomDspPreset>> = dataStore.data.map { JsonSerializers.decodeCustomDspPresets(it[PreferenceKeys.CustomDspPresets]) }
-    val peqEnabled: Flow<Boolean> = dataStore.data.map { it[PreferenceKeys.PeqEnabled] ?: false }
-    val peqProfiles: Flow<List<PeqProfile>> = dataStore.data.map { JsonSerializers.decodePeqProfiles(it[PreferenceKeys.PeqProfiles]) }
-    val activePeqProfileId: Flow<String> = dataStore.data.map { it[PreferenceKeys.ActivePeqProfileId] ?: "" }
     val routeProfiles: Flow<Map<String, String>> = dataStore.data.map { JsonSerializers.decodeRouteProfiles(it[PreferenceKeys.RouteProfiles]) }
 
     suspend fun setDspEnabled(enabled: Boolean) = dataStore.edit { it[PreferenceKeys.DspEnabled] = enabled }
     suspend fun setDspPresetId(id: String) = dataStore.edit { it[PreferenceKeys.DspPresetId] = id }
-    suspend fun setPeqEnabled(enabled: Boolean) = dataStore.edit { it[PreferenceKeys.PeqEnabled] = enabled }
-    suspend fun setActivePeqProfile(id: String) = dataStore.edit { it[PreferenceKeys.ActivePeqProfileId] = id }
-
-    suspend fun savePeqProfile(profile: PeqProfile) = dataStore.edit { p ->
-        val updated = JsonSerializers.decodePeqProfiles(p[PreferenceKeys.PeqProfiles]).filterNot { it.id == profile.id } + profile
-        p[PreferenceKeys.PeqProfiles] = JsonSerializers.encodePeqProfiles(updated)
-    }
-
-    suspend fun deletePeqProfile(id: String) = dataStore.edit { p ->
-        p[PreferenceKeys.PeqProfiles] = JsonSerializers.encodePeqProfiles(JsonSerializers.decodePeqProfiles(p[PreferenceKeys.PeqProfiles]).filterNot { it.id == id })
-        if (p[PreferenceKeys.ActivePeqProfileId] == id) {
-            p[PreferenceKeys.ActivePeqProfileId] = ""
-            p[PreferenceKeys.PeqEnabled] = false
-        }
-    }
 
     suspend fun setRouteProfileBinding(key: String, presetId: String) = dataStore.edit { p ->
         val updated = JsonSerializers.decodeRouteProfiles(p[PreferenceKeys.RouteProfiles]) + (key to presetId)

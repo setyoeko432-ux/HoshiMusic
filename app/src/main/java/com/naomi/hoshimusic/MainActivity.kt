@@ -25,8 +25,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.naomi.hoshimusic.data.LocalPlaylist
-import com.naomi.hoshimusic.data.PeqBand
-import com.naomi.hoshimusic.data.PeqProfile
 import com.naomi.hoshimusic.ui.HoshiMusicApp
 import com.naomi.hoshimusic.ui.LibraryViewModel
 import com.naomi.hoshimusic.ui.PlaybackViewModel
@@ -70,11 +68,8 @@ class MainActivity : ComponentActivity() {
                                 translationMode = it.translationMode,
                                 btGuardMode = it.btGuardMode,
                                 ambienceEnabled = it.ambienceEnabled,
-                                preampDb = it.preampDb,
                                 spatialAudioEnabled = it.spatialAudioEnabled,
                                 spatialAudioPreset = it.spatialAudioPreset,
-                                peqProfiles = it.peqProfiles,
-                                activePeqProfileId = it.activePeqProfileId,
                                 routeProfiles = it.routeProfiles,
                             )
                         }
@@ -85,11 +80,8 @@ class MainActivity : ComponentActivity() {
                             translationMode = it.translationMode,
                             btGuardMode = it.btGuardMode,
                             ambienceEnabled = it.ambienceEnabled,
-                            preampDb = it.preampDb,
                             spatialAudioEnabled = it.spatialAudioEnabled,
                             spatialAudioPreset = it.spatialAudioPreset,
-                            peqProfiles = it.peqProfiles,
-                            activePeqProfileId = it.activePeqProfileId,
                             routeProfiles = it.routeProfiles,
                         )
                     }
@@ -187,12 +179,6 @@ class MainActivity : ComponentActivity() {
                 val onSelectMusicFolder = remember(musicFolderLauncher) {
                     { musicFolderLauncher.launch(null) }
                 }
-                val onSavePeqProfile = remember(playbackViewModel) {
-                    { b: List<PeqBand>, p: Float, n: String ->
-                        playbackViewModel.savePeqProfile(null, b, p, n)
-                        Unit
-                    }
-                }
 
                 HoshiMusicApp(
                     hasAudioPermission = hasAudioPermission,
@@ -222,7 +208,6 @@ class MainActivity : ComponentActivity() {
                     onSaveQueue = libraryViewModel::saveQueue,
                     onDeleteSavedQueue = libraryViewModel::deleteSavedQueue,
                     onNoticeShown = libraryViewModel::clearNotice,
-                    onSetLyricPriority = playbackViewModel::setLyricPriority,
                     onSetGaplessEnabled = playbackViewModel::setGaplessEnabled,
                     onSetNormalizationEnabled = playbackViewModel::setNormalizationEnabled,
                     onSetAppTheme = playbackViewModel::setAppTheme,
@@ -230,7 +215,6 @@ class MainActivity : ComponentActivity() {
                     onSetTranslationMode = playbackViewModel::setTranslationMode,
                     translationMode = appPlaybackConfig.translationMode,
                     onSelectMusicFolder = onSelectMusicFolder,
-                    onSetFilterShortTracks = libraryViewModel::setFilterShortTracks,
                     onPlaySongs = playbackViewModel::playSongs,
                     onPlayNext = playbackViewModel::playNext,
                     onAddToQueue = playbackViewModel::addToQueue,
@@ -253,17 +237,10 @@ class MainActivity : ComponentActivity() {
                     onSelectBtGuardMode = playbackViewModel::setBtGuardMode,
                     ambienceEnabled = appPlaybackConfig.ambienceEnabled,
                     onToggleAmbience = playbackViewModel::setAmbienceEnabled,
-                    preampDb = appPlaybackConfig.preampDb,
-                    onSetPreampDb = playbackViewModel::setPreampDb,
                     spatialAudioEnabled = appPlaybackConfig.spatialAudioEnabled,
                     onToggleSpatialAudio = playbackViewModel::setSpatialAudioEnabled,
                     spatialAudioPreset = appPlaybackConfig.spatialAudioPreset,
                     onSelectSpatialAudioPreset = playbackViewModel::setSpatialAudioPreset,
-                    peqProfiles = appPlaybackConfig.peqProfiles,
-                    activePeqProfileId = appPlaybackConfig.activePeqProfileId,
-                    onSelectPeqProfile = playbackViewModel::setActivePeqProfile,
-                    onSavePeqProfile = onSavePeqProfile,
-                    onDeletePeqProfile = playbackViewModel::deletePeqProfile,
                     routeProfiles = appPlaybackConfig.routeProfiles,
                     onClearRouteProfiles = playbackViewModel::clearRouteProfiles,
                 )
@@ -322,10 +299,7 @@ private data class RootAppPlaybackConfig(
     val translationMode: Boolean,
     val btGuardMode: Int,
     val ambienceEnabled: Boolean,
-    val preampDb: Float,
     val spatialAudioEnabled: Boolean,
     val spatialAudioPreset: Int,
-    val peqProfiles: List<PeqProfile>,
-    val activePeqProfileId: String,
     val routeProfiles: Map<String, String>,
 )

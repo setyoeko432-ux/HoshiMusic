@@ -27,12 +27,10 @@ class UserPreferences(context: Context) {
     val playlists: Flow<List<LocalPlaylist>> = musicData.playlists
     val savedQueues: Flow<List<SavedQueue>> = musicData.savedQueues
     
-    val lyricSourcePriority: Flow<LyricSourcePriority> = playback.lyricSourcePriority
     val gaplessEnabled: Flow<Boolean> = playback.gaplessEnabled
     val normalizationEnabled: Flow<Boolean> = playback.normalizationEnabled
     val btGuardMode: Flow<Int> = playback.btGuardMode
     val ambienceEnabled: Flow<Boolean> = playback.ambienceEnabled
-    val preampDb: Flow<Float> = playback.preampDb
     val spatialAudioEnabled: Flow<Boolean> = playback.spatialAudioEnabled
     val spatialAudioPreset: Flow<Int> = playback.spatialAudioPreset
     val boutiqueBypassEnabled: Flow<Boolean> = playback.boutiqueBypassEnabled
@@ -48,8 +46,6 @@ class UserPreferences(context: Context) {
     
     val mediaIdMigrationDone: Flow<Boolean> = library.mediaIdMigrationDone
     val mediaIdMigrationVersion: Flow<Int> = library.mediaIdMigrationVersion
-    val filterShortTracks: Flow<Boolean> = library.filterShortTracks
-    val aiTaggingEnabled: Flow<Boolean> = library.aiTaggingEnabled
     val musicFolderUri: Flow<String?> = library.musicFolderUri
     
     val totalListeningTimeMs: Flow<Long> = musicData.totalListeningTimeMs
@@ -61,9 +57,6 @@ class UserPreferences(context: Context) {
     val dspEnabled: Flow<Boolean> = dsp.dspEnabled
     val dspPresetId: Flow<String> = dsp.dspPresetId
     val customDspPresets: Flow<List<CustomDspPreset>> = dsp.customDspPresets
-    val peqEnabled: Flow<Boolean> = dsp.peqEnabled
-    val peqProfiles: Flow<List<PeqProfile>> = dsp.peqProfiles
-    val activePeqProfileId: Flow<String> = dsp.activePeqProfileId
     val routeProfiles: Flow<Map<String, String>> = dsp.routeProfiles
 
     suspend fun setLoudnessScanProgress(lastRunMs: Long, success: Int, transient: Int, permanent: Int) =
@@ -75,13 +68,11 @@ class UserPreferences(context: Context) {
     suspend fun setNormalizationEnabled(enabled: Boolean) = playback.setNormalizationEnabled(enabled)
     suspend fun setBtGuardMode(mode: Int) = playback.setBtGuardMode(mode)
     suspend fun setAmbienceEnabled(enabled: Boolean) = playback.setAmbienceEnabled(enabled)
-    suspend fun setPreampDb(db: Float) = playback.setPreampDb(db)
     suspend fun setSpatialAudioEnabled(enabled: Boolean) = playback.setSpatialAudioEnabled(enabled)
     suspend fun setSpatialAudioPreset(preset: Int) = playback.setSpatialAudioPreset(preset)
     suspend fun setBoutiqueBypassEnabled(enabled: Boolean) = playback.setBoutiqueBypassEnabled(enabled)
     suspend fun setWiredBitPerfectPreferred(enabled: Boolean) = playback.setWiredBitPerfectPreferred(enabled)
     suspend fun setLowLatencyAudio(enabled: Boolean) = playback.setLowLatencyAudio(enabled)
-    suspend fun setLyricSourcePriority(priority: LyricSourcePriority) = playback.setLyricSourcePriority(priority)
 
     suspend fun setAppTheme(theme: Int) = appearance.setAppTheme(theme)
     suspend fun setRomanizationEnabled(enabled: Boolean) = appearance.setRomanizationEnabled(enabled)
@@ -92,8 +83,6 @@ class UserPreferences(context: Context) {
     suspend fun setLandscapeDualPaneEnabled(enabled: Boolean) = appearance.setLandscapeDualPaneEnabled(enabled)
     suspend fun setLowDeviceFeatureEnabled(enabled: Boolean) = appearance.setLowDeviceFeatureEnabled(enabled)
 
-    suspend fun setFilterShortTracks(enabled: Boolean) = library.setFilterShortTracks(enabled)
-    suspend fun setAiTaggingEnabled(enabled: Boolean) = library.setAiTaggingEnabled(enabled)
     suspend fun setMusicFolderUri(uri: String?) = library.setMusicFolderUri(uri)
     suspend fun setMediaIdMigrationDone(done: Boolean) = library.setMediaIdMigrationDone(done)
     suspend fun setMediaIdMigrationVersion(version: Int) =
@@ -103,10 +92,6 @@ class UserPreferences(context: Context) {
 
     suspend fun setDspEnabled(enabled: Boolean) = dsp.setDspEnabled(enabled)
     suspend fun setDspPresetId(id: String) = dsp.setDspPresetId(id)
-    suspend fun setPeqEnabled(enabled: Boolean) = dsp.setPeqEnabled(enabled)
-    suspend fun setActivePeqProfile(id: String) = dsp.setActivePeqProfile(id)
-    suspend fun savePeqProfile(profile: PeqProfile) = dsp.savePeqProfile(profile)
-    suspend fun deletePeqProfile(id: String) = dsp.deletePeqProfile(id)
     suspend fun setRouteProfileBinding(key: String, presetId: String) = dsp.setRouteProfileBinding(key, presetId)
     suspend fun clearRouteProfiles() = dsp.clearRouteProfiles()
     suspend fun saveCustomDspPreset(preset: CustomDspPreset) = dsp.saveCustomDspPreset(preset)

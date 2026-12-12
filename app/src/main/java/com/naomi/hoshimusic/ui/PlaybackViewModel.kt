@@ -419,7 +419,6 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     }
 
     // Delegated to PreferenceCoordinator
-    fun setLyricPriority(p: LyricSourcePriority) = prefCoordinator.setLyricPriority(p)
     fun setGaplessEnabled(e: Boolean) = prefCoordinator.setGaplessEnabled(e)
     fun setNormalizationEnabled(e: Boolean) = prefCoordinator.setNormalizationEnabled(e)
     fun setAppTheme(t: Int) = prefCoordinator.setAppTheme(t)
@@ -432,16 +431,11 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     fun setLandscapeDualPaneEnabled(e: Boolean) = prefCoordinator.setLandscapeDualPaneEnabled(e)
     fun setLowDeviceFeatureEnabled(enabled: Boolean) = prefCoordinator.setLowDeviceFeatureEnabled(enabled)
     fun setDspEnabled(e: Boolean) = prefCoordinator.setDspEnabled(e)
-    fun setPeqEnabled(e: Boolean) = prefCoordinator.setPeqEnabled(e)
     fun setDspPreset(id: String) = prefCoordinator.setDspPreset(id) { currentRouteKey() }
     fun setBtGuardMode(m: Int) = prefCoordinator.setBtGuardMode(m)
     fun setAmbienceEnabled(e: Boolean) = prefCoordinator.setAmbienceEnabled(e)
-    fun setPreampDb(d: Float) = prefCoordinator.setPreampDb(d)
     fun setSpatialAudioEnabled(e: Boolean) = prefCoordinator.setSpatialAudioEnabled(e)
     fun setSpatialAudioPreset(p: Int) = prefCoordinator.setSpatialAudioPreset(p)
-    fun setActivePeqProfile(id: String) = prefCoordinator.setActivePeqProfile(id)
-    fun savePeqProfile(id: String?, b: List<PeqBand>, p: Float, n: String) = prefCoordinator.savePeqProfile(id, b, p, n)
-    fun deletePeqProfile(id: String) = prefCoordinator.deletePeqProfile(id)
     fun clearRouteProfiles() = prefCoordinator.clearRouteProfiles()
     fun saveCustomDspPreset(t: String, p: List<Float>) = prefCoordinator.saveCustomDspPreset(t, p) { currentRouteKey() }
     fun deleteCustomDspPreset(id: String) = prefCoordinator.deleteCustomDspPreset(id)

@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -165,19 +166,19 @@ internal fun NowPlayingScreen(
         val supportsRenderBlur = Build.VERSION.SDK_INT >= 31 && !isLowSpec
         val blurSourcePx = if (supportsRenderBlur) 160 else 24
 
-        val artworkRequest = remember(context, state.artworkUri, blurSourcePx) {
+        val artworkRequest = remember(context, state.artworkUri, blurSourcePx, supportsRenderBlur, isLowDevice) {
             ImageRequest.Builder(context)
                 .data(state.artworkUri)
                 // Background akan di-blur 36.dp; ukuran 160px jauh lebih ringan di GPU/RenderThread
                 .size(blurSourcePx)
                 .precision(coil.size.Precision.INEXACT)
                 .allowHardware(true)
-                .crossfade(400)
+                .crossfade(if (supportsRenderBlur || isLowDevice) 0 else 400)
                 .build()
         }
 
         val sheetDim = animateFloatAsState(
-            targetValue = if (activeSheet != null) 0.25f else 0f, // [9a] Scrim lebih tipis agar artwork tetap terlihat
+            targetValue = if (activeSheet != null && activeSheet != PlayerSheet.Info) 0.25f else 0f, // Info sheet already uses ModalBottomSheet scrim
             animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
             label = "sheetDim"
         )
@@ -214,9 +215,15 @@ internal fun NowPlayingScreen(
                     onDrawWithContent {
                         drawContent()
                         drawRect(brush = scrimBrush)
-                        drawRect(color = Color.Black, alpha = sheetDim.value)
                     }
                 }
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = sheetDim.value }
+                .background(Color.Black)
         )
 
         if (shouldUseDualPane) {
@@ -384,12 +391,12 @@ internal fun NowPlayingScreen(
                         PlayerSheet.Info -> {
                             val song = currentSong
                             if (song != null) {
-                                val telemetry by viewModel.dspTelemetryFlow.collectAsStateWithLifecycle()
+                                val telemetryState = viewModel.dspTelemetryFlow.collectAsStateWithLifecycle()
                                 TechnicalInfoSheet(
                                     song = song,
                                     signalPath = state.signalPath,
                                     routeType = state.audioRoute.type,
-                                    dspTelemetry = telemetry,
+                                    dspTelemetryState = telemetryState,
                                     onClose = { activeSheet = null }
                                 )
                             } else {
