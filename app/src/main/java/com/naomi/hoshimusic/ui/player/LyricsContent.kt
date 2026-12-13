@@ -120,14 +120,6 @@ internal fun FullscreenLyricsView(
             when (val s = presState) {
                 is LyricPresentationState.Vocal -> s.lineIndex
                 is LyricPresentationState.SectionLabel -> s.lineIndex
-                is LyricPresentationState.Instrumental -> {
-                    val nextIdx = s.previousLineIndex + 1
-                    if (nextIdx < lines.size && lines[nextIdx].annotationType == LyricAnnotationType.EXPLICIT_INSTRUMENTAL) {
-                        nextIdx
-                    } else {
-                        s.previousLineIndex
-                    }
-                }
                 else -> -1
             }
         }
@@ -248,9 +240,7 @@ internal fun FullscreenLyricsView(
                 itemsIndexed(
                     items = state.lyrics.lines,
                     key = { index, line -> "${index}_${line.timestampMs}" },
-                    contentType = { _, line ->
-                        if (line.annotationType == LyricAnnotationType.EXPLICIT_INSTRUMENTAL) "instrumental" else "lyric_line"
-                    }
+                    contentType = { _, _ -> "lyric_line" }
                 ) { index, line ->
                     val isActive = index == activeIndex
 
@@ -276,9 +266,6 @@ internal fun FullscreenLyricsView(
                         label = "lOffsetY"
                     )
 
-                    val isInstrumental = line.annotationType == LyricAnnotationType.EXPLICIT_INSTRUMENTAL ||
-                            (isActive && presState is LyricPresentationState.Instrumental && index == activeIndex)
-
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -294,25 +281,7 @@ internal fun FullscreenLyricsView(
                             ),
                         horizontalAlignment = Alignment.Start
                     ) {
-                        if (isInstrumental) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "♪",
-                                    fontSize = if (isActive) 24.sp else 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isActive) Color(0xFF64B5F6) else Color.White.copy(alpha = 0.35f)
-                                )
-                                Spacer(Modifier.width(14.dp))
-                                InstrumentalBreakDots(
-                                    isActive = isActive,
-                                    color = if (isActive) Color(0xFF64B5F6) else Color.White.copy(alpha = 0.35f),
-                                    dotSize = if (isActive) 6.dp else 5.dp
-                                )
-                            }
-                        } else {
+                        run {
                             val originalText = remember(line) { line.originalLyricText() }
 
                             // Secondary Line Slot (Translation or Romanization) - ON TOP
@@ -608,8 +577,8 @@ private fun KaraokePreviewText(
     smoothPositionState: State<Long>,
     displayMode: LyricDisplayMode
 ) {
-    val activationAnim = remember(line.timestampMs) { Animatable(0f) }
-    LaunchedEffect(line.timestampMs) {
+    val activationAnim = remember(line.timestampMs, line.text) { Animatable(0f) }
+    LaunchedEffect(line.timestampMs, line.text) {
         activationAnim.snapTo(0f)
         activationAnim.animateTo(
             targetValue = 1f,
@@ -627,6 +596,8 @@ private fun KaraokePreviewText(
         textAlign = TextAlign.Center,
         style = MaterialTheme.typography.bodyLarge,
         fontWeight = FontWeight.Bold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
         color = if (model.segments.isEmpty()) activeColor else inactiveColor,
         onTextLayout = { textLayoutResult = it },
         modifier = Modifier
@@ -679,19 +650,37 @@ internal fun LyricsPreviewSection(
 
             when (val s = presState) {
                 is LyricPresentationState.Vocal -> {
-                    if (s.lineIndex >= 0 && s.lineIndex < lines.size) listOf(lines[s.lineIndex])
+                    val line = lines.getOrNull(s.lineIndex)
+                    if (line != null && line.originalLyricText().isNotBlank()) listOf(line)
                     else emptyList()
-                }
-                is LyricPresentationState.SectionLabel -> {
-                    if (s.lineIndex >= 0 && s.lineIndex < lines.size) listOf(lines[s.lineIndex])
-                    else emptyList()
-                }
-                is LyricPresentationState.Instrumental -> {
-                    listOf(LyricLine(timestampMs = s.startMs, text = "♪", annotationType = LyricAnnotationType.EXPLICIT_INSTRUMENTAL))
                 }
                 else -> emptyList()
             }
         }
+    }
+
+    // Opsi A: Preview selalu mulai dari lirik asli saat lagu/lirik berganti,
+    // dan double-tap men-toggle secara lokal antara Asli <-> salah satu mode sekunder.
+    var showSecondary by remember(lyrics) { mutableStateOf(false) }
+
+    val secondaryMode = remember(lyrics, displayMode) {
+        val hasTranslation = lyrics.lines.any { !it.translation.isNullOrBlank() }
+        val hasRomanization = lyrics.lines.any {
+            !it.romanizedText.isNullOrBlank() || it.tokens.any { t -> t.romanized != null } || it.text.contains("|")
+        }
+        when {
+            displayMode == LyricDisplayMode.TRANSLATED && hasTranslation -> LyricDisplayMode.TRANSLATED
+            displayMode == LyricDisplayMode.ROMANIZED && hasRomanization -> LyricDisplayMode.ROMANIZED
+            hasTranslation -> LyricDisplayMode.TRANSLATED
+            hasRomanization -> LyricDisplayMode.ROMANIZED
+            else -> null
+        }
+    }
+
+    val effectiveMode = if (showSecondary && secondaryMode != null) {
+        secondaryMode
+    } else {
+        LyricDisplayMode.ORIGINAL
     }
 
     val haptic = LocalHapticFeedback.current
@@ -699,14 +688,17 @@ internal fun LyricsPreviewSection(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp)
+            .padding(top = 20.dp)
+            .heightIn(min = 52.dp, max = 60.dp)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = { },
                 onDoubleClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onCycleDisplayMode()
+                    if (secondaryMode != null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showSecondary = !showSecondary
+                    }
                 },
                 onLongClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -716,65 +708,49 @@ internal fun LyricsPreviewSection(
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(
-            targetState = currentLyrics to displayMode,
-            transitionSpec = { fadeIn(tween(400)) togetherWith fadeOut(tween(400)) },
+            targetState = currentLyrics to effectiveMode,
+            transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) },
             label = "lyricSeamlessModeSwitch"
         ) { (lyr, mode) ->
             if (lyr.isNotEmpty()) {
                 val line = lyr.first()
-                if (line.annotationType == LyricAnnotationType.EXPLICIT_INSTRUMENTAL) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "♪",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF64B5F6)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        InstrumentalBreakDots(
-                            isActive = true,
-                            color = Color(0xFF64B5F6),
-                            dotSize = 5.dp
-                        )
-                    }
-                } else {
-                    val rawSecondary = when (mode) {
-                        LyricDisplayMode.TRANSLATED -> line.translation?.trim()
-                        else -> null
-                    }
-                    val secondaryText = remember(rawSecondary) { sanitizeLyricText(rawSecondary) }
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        if (!secondaryText.isNullOrBlank()) {
-                            // Enhancement exists (Translation): show translation
-                            Text(
-                                text = secondaryText,
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        } else {
-                            if (mode == LyricDisplayMode.ROMANIZED &&
-                                (!line.resolvedRomanizedText().isNullOrBlank() || line.tokens.any { it.romanized != null })
-                            ) {
-                                KaraokeSecondaryLyricText(
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (mode) {
+                        LyricDisplayMode.TRANSLATED -> {
+                            val secondaryText = remember(line.translation) {
+                                sanitizeLyricText(line.translation?.trim())
+                            }
+                            if (!secondaryText.isNullOrBlank()) {
+                                Text(
+                                    text = secondaryText,
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = Color.White
+                                )
+                            } else {
+                                KaraokePreviewText(
                                     line = line,
                                     smoothPositionState = smoothPositionState,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(bottom = 2.dp)
+                                    displayMode = LyricDisplayMode.ORIGINAL
                                 )
                             }
-                            // Lirik utama tetap memakai teks asli (JP)
+                        }
+                        LyricDisplayMode.ROMANIZED -> {
+                            KaraokePreviewText(
+                                line = line,
+                                smoothPositionState = smoothPositionState,
+                                displayMode = LyricDisplayMode.ROMANIZED
+                            )
+                        }
+                        LyricDisplayMode.ORIGINAL -> {
                             KaraokePreviewText(
                                 line = line,
                                 smoothPositionState = smoothPositionState,
@@ -784,7 +760,7 @@ internal fun LyricsPreviewSection(
                     }
                 }
             } else {
-                Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(52.dp))
             }
         }
     }
@@ -994,41 +970,6 @@ internal fun buildLyricAnnotatedString(
     }
 
     return AnnotatedString(line.originalLyricText())
-}
-
-@Composable
-internal fun InstrumentalBreakDots(
-    isActive: Boolean,
-    color: Color,
-    dotSize: androidx.compose.ui.unit.Dp = 6.dp
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "instrumentalDots")
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        repeat(3) { index ->
-            val alphaState = if (isActive) {
-                infiniteTransition.animateFloat(
-                    initialValue = 0.25f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(600, delayMillis = index * 200, easing = LinearEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "dotAlpha"
-                )
-            } else {
-                null
-            }
-            Box(
-                Modifier
-                    .size(dotSize)
-                    .graphicsLayer { alpha = alphaState?.value ?: 0.35f }
-                    .background(color, CircleShape)
-            )
-        }
-    }
 }
 
 internal fun LyricLine.originalLyricText(): String {

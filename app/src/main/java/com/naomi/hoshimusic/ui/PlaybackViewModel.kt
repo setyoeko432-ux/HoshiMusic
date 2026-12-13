@@ -66,20 +66,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     private val mutableUiState = MutableStateFlow(PlaybackUiState())
     val uiState = mutableUiState.asStateFlow()
 
-    // handleAutoSkip() jalan tiap detik, tapi baris vokal pertama/terakhir hanya
-    // berubah saat daftar lirik berganti. Tanpa cache, tiap detakan memindai
-    // seluruh baris lirik dua kali.
-    private var cachedVocalLines: List<LyricLine>? = null
-    private var firstVocalMs: Long? = null
-    private var vocalEndMs: Long? = null
-
-    private fun refreshVocalBounds(lines: List<LyricLine>) {
-        if (cachedVocalLines === lines) return
-        cachedVocalLines = lines
-        firstVocalMs = lines.firstOrNull { it.annotationType == LyricAnnotationType.VOCAL }?.timestampMs
-        vocalEndMs = lines.lastOrNull { it.annotationType == LyricAnnotationType.VOCAL }
-            ?.let { if (it.vocalEndMs > 0) it.vocalEndMs else it.timestampMs + 2000L }
-    }
+    private val autoSkipEngine = AutoSkipEngine()
     private val _presentationState = MutableStateFlow<LyricPresentationState>(LyricPresentationState.None)
     val presentationState = _presentationState.asStateFlow()
 
@@ -200,12 +187,6 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
         }
         
         if (timeIdx < 0) {
-            // Check if we are in intro gap
-            val firstLine = lyrics.first()
-            if (firstLine.text == LrcConstants.INSTRUMENTAL_MARKER || firstLine.instrumentalGap != null) {
-                // If the very first line is instrumental or has a gap, handle it?
-                // Actually, LrcParser ensures 0L line exists if intro is long.
-            }
             _presentationState.value = LyricPresentationState.None
             return
         }
@@ -219,14 +200,6 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
             }
             LyricAnnotationType.SEPARATOR -> {
                 _presentationState.value = LyricPresentationState.Vocal(timeIdx) // Render separator as normal line
-            }
-            LyricAnnotationType.EXPLICIT_INSTRUMENTAL -> {
-                val nextLineTimestampMs = lyrics.getOrNull(timeIdx + 1)?.timestampMs ?: (currentLine.timestampMs + 5000L)
-                _presentationState.value = LyricPresentationState.Instrumental(
-                    previousLineIndex = timeIdx,
-                    startMs = currentLine.timestampMs,
-                    nextLineTimestampMs = nextLineTimestampMs
-                )
             }
             else -> {
                 _presentationState.value = LyricPresentationState.Vocal(timeIdx)
@@ -425,7 +398,10 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     fun setRomanizationEnabled(e: Boolean) = prefCoordinator.setRomanizationEnabled(e)
     fun setTranslationMode(e: Boolean) = prefCoordinator.setTranslationMode(e)
     fun cycleLyricDisplayMode() = prefCoordinator.cycleLyricDisplayMode()
-    fun setAutoSkipIntroOutro(e: Boolean) = prefCoordinator.setAutoSkipIntroOutro(e)
+    fun setAutoSkipIntroOutro(e: Boolean) {
+        if (!e) autoSkipEngine.reset()
+        prefCoordinator.setAutoSkipIntroOutro(e)
+    }
     fun setBoutiqueBypassEnabled(e: Boolean) = prefCoordinator.setBoutiqueBypassEnabled(e)
     fun setLowLatencyAudioEnabled(e: Boolean) = prefCoordinator.setLowLatencyAudioEnabled(e)
     fun setLandscapeDualPaneEnabled(e: Boolean) = prefCoordinator.setLandscapeDualPaneEnabled(e)
@@ -484,63 +460,23 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     }
 
     private fun handleAutoSkip(active: MediaController) {
-        val pos = active.currentPosition
-        val duration = active.duration
-        if (duration <= 0) return
-
+        val mediaId = active.currentMediaItem?.mediaId ?: return
         val lyricsResult = mutableUiState.value.lyrics
-        val lyrics = lyricsResult.lines
-        
-        // [Issue 11]: Robust Instrumental Handling
-        // When lyrics are missing, use a duration-based heuristic skip.
-        if (lyrics.isEmpty()) {
-            val introSkip = minOf(3000L, (duration * 0.03).toLong())
-            if (pos < introSkip && pos < 1000L) {
-                active.seekTo(introSkip)
-            }
-            
-            val outroThreshold = duration - minOf(5000L, (duration * 0.05).toLong())
-            if (pos > outroThreshold) {
-                if (active.repeatMode == Player.REPEAT_MODE_ONE) {
-                    active.seekTo(0)
-                } else if (active.hasNextMediaItem() || active.repeatMode == Player.REPEAT_MODE_ALL) {
-                    active.seekToNext()
-                }
-            }
-            return
-        }
-        
-        if (isStaticLyrics(lyricsResult)) return
-
-        // [V21]: Senior NDK Hybrid Gate - Confirm vocal silence before skipping
-        // [V23]: Lowered threshold to 1.5% to catch soft tails/whispers
-        val telemetry = DspTelemetryBridge.telemetry.value
-        val vocalSilenceThreshold = 0.015f 
-        val isVocalSilent = telemetry.vocalEnergy < vocalSilenceThreshold
-
-        refreshVocalBounds(lyrics)
-
-        // 1. Intro Skip: Jump to first lyric if intro is long
-        if (pos < 2000L) { // Only check in the first 2 seconds
-            val introTarget = firstVocalMs
-            if (introTarget != null && introTarget > 3000L) {
-                active.seekTo(introTarget - 200L)
-            }
-        }
-
-        // 2. Outro Skip: Handle end of song
-        val vocalEnd = vocalEndMs
-        if (vocalEnd != null) {
-            // [V22]: Refined Outro Logic
-            if (pos > vocalEnd + 2500L) {
-                if (isVocalSilent) {
-                    if (active.repeatMode == Player.REPEAT_MODE_ONE) {
-                        active.seekTo(0)
-                    } else if (active.hasNextMediaItem() || active.repeatMode == Player.REPEAT_MODE_ALL) {
-                        active.seekToNext()
-                    }
-                }
-            }
+        val action = autoSkipEngine.evaluate(
+            mediaId = mediaId,
+            positionMs = active.currentPosition,
+            durationMs = active.duration,
+            lyricsResult = lyricsResult,
+            isStaticLyrics = isStaticLyrics(lyricsResult),
+            vocalState = DspTelemetryBridge.vocalState.value,
+            repeatModeOne = active.repeatMode == Player.REPEAT_MODE_ONE,
+            canSkipNext = active.hasNextMediaItem() || active.repeatMode == Player.REPEAT_MODE_ALL
+        )
+        when (action) {
+            is AutoSkipAction.SeekTo -> active.seekTo(action.positionMs)
+            AutoSkipAction.RestartTrack -> active.seekTo(0L)
+            AutoSkipAction.SkipToNext -> active.seekToNext()
+            AutoSkipAction.None -> Unit
         }
     }
 

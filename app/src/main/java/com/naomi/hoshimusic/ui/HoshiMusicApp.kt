@@ -108,8 +108,6 @@ internal fun HoshiMusicApp(
     onToggleSpatialAudio: (Boolean) -> Unit,
     spatialAudioPreset: Int,
     onSelectSpatialAudioPreset: (Int) -> Unit,
-    routeProfiles: Map<String, String>,
-    onClearRouteProfiles: () -> Unit,
 ) {
     val shellPlaybackFlow = remember(playbackViewModel) {
         playbackViewModel.uiState.map { s ->
@@ -147,7 +145,6 @@ internal fun HoshiMusicApp(
             queueMediaIds = emptyList(),
             currentQueueIndex = 0,
             signalPath = AudioSignalPathState()
-
         )
     )
     var showPlayer by rememberSaveable { mutableStateOf(false) }
@@ -337,8 +334,6 @@ internal fun HoshiMusicApp(
                             onToggleSpatialAudio = onToggleSpatialAudio,
                             spatialAudioPreset = spatialAudioPreset,
                             onSelectSpatialAudioPreset = onSelectSpatialAudioPreset,
-                            routeProfiles = routeProfiles,
-                            onClearRouteProfiles = onClearRouteProfiles,
                             onToggleLandscapeDualPane = { playbackViewModel.setLandscapeDualPaneEnabled(it) }
                         )
                     }
@@ -434,8 +429,6 @@ private fun LibraryHome(
     onToggleSpatialAudio: (Boolean) -> Unit,
     spatialAudioPreset: Int,
     onSelectSpatialAudioPreset: (Int) -> Unit,
-    routeProfiles: Map<String, String>,
-    onClearRouteProfiles: () -> Unit,
     onToggleLandscapeDualPane: (Boolean) -> Unit,
 ) {
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -660,8 +653,6 @@ private fun LibraryHome(
                             onToggleBoutiqueBypass = { playbackViewModel.setBoutiqueBypassEnabled(it) },
                             lowLatencyAudioEnabled = playbackState.lowLatencyAudioEnabled,
                             onToggleLowLatencyAudio = { playbackViewModel.setLowLatencyAudioEnabled(it) },
-                            routeProfiles = routeProfiles,
-                            onClearRouteProfiles = onClearRouteProfiles,
                             onActiveMainScreenChange = onActiveMainScreenChange,
                             selectedCategory = selectedSettingsCategory,
                             onSelectCategory = { selectedSettingsCategory = it }
@@ -745,7 +736,8 @@ private fun LibraryHome(
                 onPlaySongs = onPlaySongs,
                 onToggleFavorite = onToggleFavorite,
                 onAddToQueue = onAddToQueue,
-                onOpenActions = { actionSong = it }
+                onOpenActions = { actionSong = it },
+                isVisible = showSearch
             )
         }
     }

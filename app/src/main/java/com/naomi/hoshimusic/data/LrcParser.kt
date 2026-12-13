@@ -14,12 +14,8 @@ private val WHITESPACE_AND_NBSP_REGEX = Regex("[\\s\\u00A0]+")
 
 object LrcParser {
 
-    const val INSTRUMENTAL_MARKER = LrcConstants.INSTRUMENTAL_MARKER
-
     // [V33]: Parser version for cache invalidation
     const val VERSION = 4
-
-    fun isInstrumental(text: String): Boolean = LrcNormalizer.isInstrumental(text)
 
     data class LrcParseResult(
         val lines: List<LyricLine>,
@@ -83,7 +79,7 @@ object LrcParser {
                     var attached = false
                     matchedIndices?.forEach { idx ->
                         val target = parsedLines[idx]
-                        if (target.text != INSTRUMENTAL_MARKER) {
+                        if (target.text.isNotBlank()) {
                             parsedLines[idx] = target.copy(translation = translationText)
                             attached = true
                         }
@@ -102,7 +98,7 @@ object LrcParser {
                     parsedLines.add(
                         LyricLine(
                             timestampMs = ts,
-                            text = if (remainingText.isEmpty()) "" else INSTRUMENTAL_MARKER,
+                            text = remainingText,
                             tokens = emptyList(),
                             agent = null,
                         )
@@ -123,7 +119,7 @@ object LrcParser {
                     parsedLines.add(
                         LyricLine(
                             timestampMs = ts,
-                            text = INSTRUMENTAL_MARKER,
+                            text = "",
                             tokens = emptyList(),
                             agent = agent,
                         )
@@ -247,35 +243,16 @@ object LrcParser {
         val sortedRaw = parsedLines.sortedBy { it.timestampMs }
         if (sortedRaw.isEmpty()) return LrcParseResult(emptyList(), metadata, offsetMs, warnings)
 
-        val processedLines = sortedRaw.mapIndexed { idx, line ->
+        val processedLines = sortedRaw.mapIndexed { _, line ->
             val cleanText = line.text.trim()
             val type = when {
-                LrcNormalizer.isInstrumental(cleanText) -> LyricAnnotationType.EXPLICIT_INSTRUMENTAL
                 LrcNormalizer.isSectionLabel(cleanText) -> LyricAnnotationType.SECTION_LABEL
                 LrcNormalizer.isSeparator(cleanText) || cleanText.isEmpty() -> LyricAnnotationType.SEPARATOR
                 else -> LyricAnnotationType.VOCAL
             }
-            val nextLine = sortedRaw.getOrNull(idx + 1)
-            val instAnnotation = if (type == LyricAnnotationType.EXPLICIT_INSTRUMENTAL) {
-                InstrumentalAnnotation(
-                    source = InstrumentalSource.EXPLICIT_LRC,
-                    startTimestampMs = line.timestampMs,
-                    endTimestampMs = nextLine?.timestampMs
-                )
-            } else if (type == LyricAnnotationType.VOCAL && nextLine != null && (nextLine.timestampMs - line.timestampMs) >= 5_000L) {
-                val startMs = line.tokens.lastOrNull()?.endMs?.takeIf { it > 0 } ?: (line.timestampMs + 3_000L)
-                InstrumentalAnnotation(
-                    source = InstrumentalSource.INFERRED_GAP,
-                    startTimestampMs = minOf(startMs, nextLine.timestampMs),
-                    endTimestampMs = nextLine.timestampMs
-                )
-            } else {
-                null
-            }
             line.copy(
                 text = cleanText,
-                annotationType = type,
-                instrumentalAnnotation = instAnnotation
+                annotationType = type
             )
         }
 

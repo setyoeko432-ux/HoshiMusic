@@ -140,7 +140,7 @@ internal fun TechnicalInfoSheet(
             AudioPathSummaryCard(
                 path = signalPath,
                 routeType = routeType,
-                sourceMime = resolvedMime,
+                sourceMime = song.codec?.takeIf { it.isNotBlank() } ?: song.container?.takeIf { it.isNotBlank() } ?: resolvedMime,
                 sourceBitDepth = resolvedBitDepth,
                 sourceSampleRate = resolvedSampleRate,
                 actualFormatLabel = actualFormatLabel
@@ -234,7 +234,7 @@ private fun AudioPathSummaryCard(
         TechnicalInfoFormatters.formatResolution(sourceBitDepth, sourceSampleRate)
     }
     val sourceCodecLabel = remember(sourceMime) {
-        TechnicalInfoFormatters.formatMime(sourceMime)
+        if (sourceMime.contains('/')) TechnicalInfoFormatters.formatMime(sourceMime) else sourceMime.uppercase()
     }
 
     Surface(
@@ -416,7 +416,7 @@ private fun MasterSignalRoutingPipeline(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ParserDetailRow("MIME Type", resolvedMime.ifBlank { "Tidak diketahui" })
-                    ParserDetailRow("Saluran", if (resolvedChannels == 1) "Mono (1 ch)" else "$resolvedChannels ch")
+                    ParserDetailRow("Saluran", when { resolvedChannels == 1 -> "Mono (1 ch)"; resolvedChannels > 1 -> "$resolvedChannels ch"; else -> "Tidak diketahui" })
                     ParserDetailRow("Verifikasi", if (song.isFormatVerified) "Terverifikasi" else "Belum terverifikasi")
                 }
             }
@@ -482,6 +482,7 @@ private fun MasterSignalRoutingPipeline(
                 !path.sink.isDownsamplingRequired &&
                 resolvedSampleRate > 0 &&
                 resolvedSampleRate <= path.sink.maxSampleRate &&
+                resolvedBitDepth > 0 &&
                 resolvedBitDepth <= path.sink.maxBitDepth
 
             val (badgeIcon, badgeLabel, isPositive) = when {

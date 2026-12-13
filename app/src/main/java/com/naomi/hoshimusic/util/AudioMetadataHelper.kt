@@ -20,8 +20,8 @@ enum class AudioQuality {
  * whenever a value was unreadable, which surfaced fake specs to users and
  * inflated lossless files to fake HI-RES badges. Every unknown is now null
  * / empty and quality claims require EVIDENCE:
- *   - HI-RES needs an actually-read 24-bit+ depth OR >48 kHz rate.
- *   - HQ needs an actually-read ≥256 kbps bitrate.
+ *   - HI-RES needs lossless audio with >=24-bit depth AND >=48 kHz rate (or DSD >=2.8224 MHz).
+ *   - HQ needs an actually-read >=320 kbps bitrate.
  */
 object AudioMetadataHelper {
 
@@ -58,8 +58,9 @@ object AudioMetadataHelper {
         val rate = sampleRate ?: 0
         val depth = bitDepth ?: 0
 
+        val isDsd = ext.contains("dsd") || ext.contains("dff") || ext.contains("dsf")
         return when {
-            (rate > 48000 || depth > 16) -> AudioQuality.HI_RES
+            isLosslessMime && ((rate >= 48000 && depth >= 24) || (isDsd && rate >= 2_822_400)) -> AudioQuality.HI_RES
             isLosslessMime -> AudioQuality.LOSSLESS
             (bitrateKbps ?: 0) >= 320 -> AudioQuality.HQ
             else -> AudioQuality.NONE

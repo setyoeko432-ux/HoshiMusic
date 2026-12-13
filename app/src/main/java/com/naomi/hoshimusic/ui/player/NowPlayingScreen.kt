@@ -37,7 +37,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Velocity
+import kotlin.math.roundToInt
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -96,27 +101,73 @@ internal fun NowPlayingScreen(
         }
     }
 
+    val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val queueNestedScrollThresholdPx = remember(density) { with(density) { 16.dp.toPx() } }
     val queueDragThresholdPx = remember(density) { with(density) { 6.dp.toPx() } }
+    val dismissThresholdPx = remember(density) { with(density) { 72.dp.toPx() } }
 
-    val nestedScrollConnection = remember(queueNestedScrollThresholdPx) {
+    var dragDownY by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animatedVisibilityScope.transition.currentState) {
+        if (animatedVisibilityScope.transition.currentState == EnterExitState.Visible) {
+            dragDownY = 0f
+        }
+    }
+    val animatedDragDownY by animateFloatAsState(
+        targetValue = dragDownY,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 450f),
+        label = "nowPlayingDragDownY"
+    )
+
+    val currentOnBack by rememberUpdatedState(onBack)
+    val currentHaptic by rememberUpdatedState(haptic)
+
+    val nestedScrollConnection = remember(queueNestedScrollThresholdPx, dismissThresholdPx) {
         object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (
+                    source == NestedScrollSource.UserInput &&
+                    dragDownY > 0f &&
+                    available.y < 0f &&
+                    !isLyricsMode &&
+                    activeSheet == null
+                ) {
+                    val consumedY = maxOf(available.y, -dragDownY)
+                    dragDownY = (dragDownY + consumedY).coerceAtLeast(0f)
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (
-                    source == NestedScrollSource.UserInput &&
-                    available.y < -queueNestedScrollThresholdPx &&
-                    !isLyricsMode &&
-                    activeSheet == null
-                ) {
-                    activeSheet = PlayerSheet.Queue
-                    return Offset(0f, available.y)
+                if (source == NestedScrollSource.UserInput && !isLyricsMode && activeSheet == null) {
+                    if (available.y > 0f) {
+                        dragDownY = (dragDownY + available.y).coerceAtLeast(0f)
+                        return Offset(0f, available.y)
+                    }
+                    if (available.y < -queueNestedScrollThresholdPx && dragDownY <= 0f) {
+                        activeSheet = PlayerSheet.Queue
+                        return Offset(0f, available.y)
+                    }
                 }
                 return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragDownY > 0f && !isLyricsMode && activeSheet == null) {
+                    if (dragDownY > dismissThresholdPx || available.y > 900f) {
+                        currentHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnBack()
+                        return available
+                    } else {
+                        dragDownY = 0f
+                    }
+                }
+                return Velocity.Zero
             }
         }
     }
@@ -125,14 +176,16 @@ internal fun NowPlayingScreen(
         state.queueSongs.mapIndexed { index, song -> index to song }
     }
 
+    val playerBoundsTransform = AppMotion.rememberPlayerBoundsTransform()
     val containerModifier = with(sharedTransitionScope) {
         Modifier
             .fillMaxSize()
+            .offset { IntOffset(0, animatedDragDownY.roundToInt().coerceAtLeast(0)) }
             .sharedBounds(
                 rememberSharedContentState(key = "active-player-container"),
                 animatedVisibilityScope = animatedVisibilityScope,
                 resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Crop),
-                boundsTransform = AppMotion.PlayerBoundsTransform,
+                boundsTransform = playerBoundsTransform,
                 zIndexInOverlay = 1f
             )
             .nestedScroll(nestedScrollConnection)
@@ -140,14 +193,35 @@ internal fun NowPlayingScreen(
 
     Box(
         modifier = containerModifier
-            .pointerInput(isLyricsMode, queueDragThresholdPx) {
+            .pointerInput(isLyricsMode, queueDragThresholdPx, dismissThresholdPx) {
                 if (!isLyricsMode) {
-                    detectVerticalDragGestures { change, dragAmount ->
-                        if (activeSheet == null && dragAmount < -queueDragThresholdPx) {
-                            activeSheet = PlayerSheet.Queue
-                            change.consume()
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            if (activeSheet == null) dragDownY = 0f
+                        },
+                        onDragCancel = {
+                            dragDownY = 0f
+                        },
+                        onDragEnd = {
+                            if (activeSheet == null && dragDownY > dismissThresholdPx) {
+                                currentHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentOnBack()
+                            } else {
+                                dragDownY = 0f
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            if (activeSheet == null) {
+                                if (dragAmount > 0f || dragDownY > 0f) {
+                                    dragDownY = (dragDownY + dragAmount).coerceAtLeast(0f)
+                                    change.consume()
+                                } else if (dragAmount < -queueDragThresholdPx) {
+                                    activeSheet = PlayerSheet.Queue
+                                    change.consume()
+                                }
+                            }
                         }
-                    }
+                    )
                 }
             }
     ) {
@@ -288,12 +362,15 @@ internal fun NowPlayingScreen(
 
                 Surface(
                     modifier = Modifier.weight(0.6f).fillMaxHeight(),
-                    color = Color.Black.copy(alpha = 0.25f)
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
                 ) {
                     QueueListContent(
                         entries = queueEntries,
                         currentIndex = state.currentQueueIndex,
                         onSelect = onSeekToQueueItem,
+                        onMoveItem = onMoveQueueItem,
+                        onRemoveItem = onRemoveQueueItem,
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(
@@ -362,21 +439,22 @@ internal fun NowPlayingScreen(
     if (activeSheet != null && (!isLandscape || activeSheet != PlayerSheet.Queue)) {
         val screenHeight = configuration.screenHeightDp.dp
         val isInfoSheet = activeSheet == PlayerSheet.Info
+        val isMaterialSheet = isInfoSheet || activeSheet == PlayerSheet.Queue
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = isInfoSheet)
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
             sheetState = sheetState,
             containerColor = Color.Transparent,
             dragHandle = null,
-            scrimColor = if (isInfoSheet) Color.Black.copy(alpha = 0.45f) else Color.Transparent,
+            scrimColor = if (isMaterialSheet) Color.Black.copy(alpha = 0.45f) else Color.Transparent,
             tonalElevation = 0.dp
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = screenHeight * 0.88f),
-                color = if (isInfoSheet) MaterialTheme.colorScheme.surfaceContainerLow else Color.Black.copy(alpha = 0.45f),
-                contentColor = if (isInfoSheet) MaterialTheme.colorScheme.onSurface else Color.White,
+                color = if (isMaterialSheet) MaterialTheme.colorScheme.surfaceContainerLow else Color.Black.copy(alpha = 0.45f),
+                contentColor = if (isMaterialSheet) MaterialTheme.colorScheme.onSurface else Color.White,
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             ) {
                 Box(
@@ -386,7 +464,13 @@ internal fun NowPlayingScreen(
                         .navigationBarsPadding()
                 ) {
                     when (activeSheet) {
-                        PlayerSheet.Queue -> QueueSheet(entries = queueEntries, currentIndex = state.currentQueueIndex, onSelect = onSeekToQueueItem)
+                        PlayerSheet.Queue -> QueueSheet(
+                            entries = queueEntries,
+                            currentIndex = state.currentQueueIndex,
+                            onSelect = onSeekToQueueItem,
+                            onMoveItem = onMoveQueueItem,
+                            onRemoveItem = onRemoveQueueItem
+                        )
                         PlayerSheet.Speed -> SpeedSheet(state.playbackSpeed, onSetPlaybackSpeed)
                         PlayerSheet.Info -> {
                             val song = currentSong

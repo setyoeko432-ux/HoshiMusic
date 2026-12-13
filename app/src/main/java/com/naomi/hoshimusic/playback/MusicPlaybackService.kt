@@ -169,6 +169,8 @@ class MusicPlaybackService : MediaSessionService() {
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             mediaItem?.let { enrichMetadata(it) }
+            updateAudioPathStatus()
+            dspProcessor?.updateTelemetry()
             stateStore.save(player)
         }
 
@@ -363,6 +365,7 @@ class MusicPlaybackService : MediaSessionService() {
                 .collect { enabled ->
                     dspProcessor?.setEnabled(enabled)
                     updateAudioPathStatus()
+                    dspProcessor?.updateTelemetry()
                 }
         }
 
@@ -393,15 +396,6 @@ class MusicPlaybackService : MediaSessionService() {
                         "lim=${String.format(Locale.US, "%.2f", snap.limiterGainReductionDb)}dB " +
                         "band=${snap.dominantBand}"
                 )
-            }
-        }
-
-        // [V18]: Wire SkipSilence sensor to user preference
-        serviceScope.launch {
-            preferences.autoSkipIntroOutro.collect { enabled ->
-                if (::player.isInitialized) {
-                    player.skipSilenceEnabled = enabled
-                }
             }
         }
 

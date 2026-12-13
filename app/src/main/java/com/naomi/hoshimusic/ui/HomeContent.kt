@@ -104,7 +104,33 @@ internal fun HomeContent(
     val songsById = libraryState.songsById
     val recentlyPlayed = libraryState.recentlyPlayed
     val frequentlyPlayed = libraryState.frequentlyPlayed
-    val carouselSongs = libraryState.carouselSongs
+    val baseCarouselSongs = libraryState.carouselSongs
+    var carouselSongs by remember(baseCarouselSongs) {
+        mutableStateOf(baseCarouselSongs)
+    }
+    val pickNextRandomCarousel: (List<Song>) -> List<Song> = { current ->
+        val allSongs = libraryState.songs
+        if (allSongs.size <= 1) {
+            current
+        } else {
+            val currentIds = current.mapTo(HashSet()) { it.stableId }
+            val byAlbum = allSongs.groupBy { it.album.ifBlank { it.title } }
+                .values
+                .map { group ->
+                    val fresh = group.filter { it.stableId !in currentIds }
+                    (if (fresh.isNotEmpty()) fresh else group).random()
+                }
+                .shuffled()
+            val freshCandidates = byAlbum.filter { it.stableId !in currentIds }
+            val nextBatch = if (freshCandidates.size >= 3 || allSongs.size <= current.size) {
+                if (freshCandidates.isNotEmpty()) freshCandidates.take(10) else allSongs.shuffled().take(10)
+            } else {
+                (freshCandidates + allSongs.filter { it.stableId !in freshCandidates.mapTo(HashSet()) { s -> s.stableId } }.shuffled())
+                    .take(10)
+            }
+            nextBatch.ifEmpty { current }
+        }
+    }
     val recentlyAdded = libraryState.recentlyAdded
     var seeAllSection by remember { mutableStateOf<String?>(null) }
     val allRecentlyAdded = remember(libraryState.songs) {
@@ -123,16 +149,23 @@ internal fun HomeContent(
     val pagerState = rememberPagerState(pageCount = { carouselSongs.size })
     val isLowDevice = LocalLowDeviceMode.current
 
-    LaunchedEffect(pagerState, carouselSongs.size, isLowDevice) {
+    LaunchedEffect(pagerState, carouselSongs, isLowDevice) {
         if (carouselSongs.size > 1) {
             while (true) {
                 kotlinx.coroutines.delay(4500L)
                 if (!pagerState.isScrollInProgress) {
-                    val nextPage = (pagerState.currentPage + 1) % carouselSongs.size
-                    if (isLowDevice) {
-                        pagerState.scrollToPage(nextPage)
+                    val isAtEnd = pagerState.currentPage >= carouselSongs.lastIndex
+                    if (isAtEnd) {
+                        val nextRandom = pickNextRandomCarousel(carouselSongs)
+                        carouselSongs = nextRandom
+                        pagerState.scrollToPage(0)
                     } else {
-                        pagerState.animateScrollToPage(nextPage)
+                        val nextPage = pagerState.currentPage + 1
+                        if (isLowDevice) {
+                            pagerState.scrollToPage(nextPage)
+                        } else {
+                            pagerState.animateScrollToPage(nextPage)
+                        }
                     }
                 }
             }

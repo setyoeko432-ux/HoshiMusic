@@ -23,9 +23,9 @@ internal object WavHeaderParser {
     private const val MAX_CHUNKS = 10_000                    // pathological-file guard
 
     /** PCM format codes (fmt chunk / extensible SubFormat GUID prefix). */
-    private const val FORMAT_PCM = 1
-    private const val FORMAT_IEEE_FLOAT = 3
-    private const val FORMAT_EXTENSIBLE = 0xFFFE
+    const val FORMAT_PCM = 1
+    const val FORMAT_IEEE_FLOAT = 3
+    const val FORMAT_EXTENSIBLE = 0xFFFE
 
     data class WavInfo(
         val sampleRate: Int,

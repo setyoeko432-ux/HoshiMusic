@@ -28,19 +28,23 @@ object QualityResolver {
         val bitrate = song.bitrate ?: 0
         val mimeType = song.mimeType?.uppercase() ?: ""
         
-        // Lossless detection via MIME or verified codec/container
+        // Lossless detection: trust verified codec/container when verified, else MIME fallback
         val losslessCodecs = listOf("FLAC", "ALAC", "WAV", "PCM", "AIFF", "DSF", "DFF", "DSD")
         val isLosslessMime = losslessCodecs.any { mimeType.contains(it) }
         val isVerified = song.isFormatVerified
         val container = song.container?.uppercase()
         val codec = song.codec?.uppercase()
-        val isLossless = isLosslessMime || (isVerified && losslessCodecs.any { it == codec || it == container })
+        val isVerifiedLossless = losslessCodecs.any { it == codec || it == container }
+        val isLossless = if (isVerified) isVerifiedLossless else isLosslessMime
+        val isDsd = codec in listOf("DSF", "DFF", "DSD") ||
+            container in listOf("DSF", "DFF", "DSD") ||
+            (!isVerified && (mimeType.contains("DSF") || mimeType.contains("DFF") || mimeType.contains("DSD")))
 
         val bitDepth = song.bitDepth ?: 0
 
         return when {
-            // Policy [C3]: Lossless verified AND high resolution (>= 24-bit AND >= 48kHz)
-            isLossless && (bitDepth >= 24 && sampleRate >= 48000) -> AudioQuality.HI_RES
+            // Policy [C3]: Lossless (>= 24-bit AND >= 48kHz) or 1-bit DSD (>= 2.8224 MHz)
+            isLossless && ((bitDepth >= 24 && sampleRate >= 48000) || (isDsd && sampleRate >= 2_822_400)) -> AudioQuality.HI_RES
             isLossless -> AudioQuality.LOSSLESS
             // Policy [C3]: HQ for high bitrate lossy (>= 320 kbps)
             bitrate >= 320_000 -> AudioQuality.HQ
@@ -67,16 +71,19 @@ object QualityResolver {
 
         song.sampleRate?.takeIf { it > 0 }?.let {
             val khz = it.toFloat() / 1000f
-            val formatted = if (khz % 1.0f == 0.0f) "%.0f".format(khz) else "%.1f".format(khz)
+            val formatted = if (khz % 1.0f == 0.0f) "%.0f".format(java.util.Locale.ROOT, khz) else "%.1f".format(java.util.Locale.ROOT, khz)
             parts.add("$formatted kHz")
         }
 
         song.bitDepth?.takeIf { it > 0 }?.let {
-            parts.add("$it bit")
+            parts.add("$it-bit")
         }
 
-        song.bitrate?.takeIf { it > 0 }?.let {
-            val kbps = it / 1000
+        val resolvedBitrate = song.bitrate?.takeIf { it > 0 } ?: if (song.durationMs > 1000 && song.fileSize > 0) {
+            ((song.fileSize * 8L) / (song.durationMs / 1000L)).toInt()
+        } else 0
+        if (resolvedBitrate > 0) {
+            val kbps = (resolvedBitrate + 500) / 1000
             if (kbps > 0) parts.add("$kbps kbps")
         }
 

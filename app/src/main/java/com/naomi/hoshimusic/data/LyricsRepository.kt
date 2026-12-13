@@ -246,8 +246,8 @@ class LyricsRepository(private val context: Context) {
         return result.copy(lines = result.lines.map { line ->
             val rawText = line.text.trim()
 
-            // 1. Skip baris kosong, penanda instrumental, dan baris format "asli|romaji"
-            if (rawText.isBlank() || LrcParser.isInstrumental(rawText) || rawText.contains("|")) {
+            // 1. Skip baris kosong dan baris format "asli|romaji"
+            if (rawText.isBlank() || rawText.contains("|")) {
                 return@map line
             }
 

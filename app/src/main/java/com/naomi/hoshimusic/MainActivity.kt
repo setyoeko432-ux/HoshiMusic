@@ -29,6 +29,7 @@ import com.naomi.hoshimusic.ui.HoshiMusicApp
 import com.naomi.hoshimusic.ui.LibraryViewModel
 import com.naomi.hoshimusic.ui.PlaybackViewModel
 import com.naomi.hoshimusic.ui.theme.HoshiMusicTheme
+import com.naomi.hoshimusic.playback.route.BtClarityBridge
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -70,7 +71,6 @@ class MainActivity : ComponentActivity() {
                                 ambienceEnabled = it.ambienceEnabled,
                                 spatialAudioEnabled = it.spatialAudioEnabled,
                                 spatialAudioPreset = it.spatialAudioPreset,
-                                routeProfiles = it.routeProfiles,
                             )
                         }
                         .distinctUntilChanged()
@@ -82,7 +82,6 @@ class MainActivity : ComponentActivity() {
                             ambienceEnabled = it.ambienceEnabled,
                             spatialAudioEnabled = it.spatialAudioEnabled,
                             spatialAudioPreset = it.spatialAudioPreset,
-                            routeProfiles = it.routeProfiles,
                         )
                     }
                 )
@@ -99,6 +98,9 @@ class MainActivity : ComponentActivity() {
                     // If BT was part of the request, update its state too
                     if (results.containsKey(Manifest.permission.BLUETOOTH_CONNECT)) {
                         hasBluetoothPermission = hasBluetoothConnectPermission()
+                        if (hasBluetoothPermission) {
+                            BtClarityBridge.requestRefresh()
+                        }
                     }
                 }
                 val importPlaylistLauncher = rememberLauncherForActivityResult(
@@ -241,8 +243,6 @@ class MainActivity : ComponentActivity() {
                     onToggleSpatialAudio = playbackViewModel::setSpatialAudioEnabled,
                     spatialAudioPreset = appPlaybackConfig.spatialAudioPreset,
                     onSelectSpatialAudioPreset = playbackViewModel::setSpatialAudioPreset,
-                    routeProfiles = appPlaybackConfig.routeProfiles,
-                    onClearRouteProfiles = playbackViewModel::clearRouteProfiles,
                 )
             }
         }
@@ -301,5 +301,4 @@ private data class RootAppPlaybackConfig(
     val ambienceEnabled: Boolean,
     val spatialAudioEnabled: Boolean,
     val spatialAudioPreset: Int,
-    val routeProfiles: Map<String, String>,
 )

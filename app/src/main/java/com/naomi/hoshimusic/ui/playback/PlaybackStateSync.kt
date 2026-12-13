@@ -71,29 +71,31 @@ internal class PlaybackStateSync(
             ?: song?.artworkUri
             ?: if (sameTrackAsBefore || isTransitioning) previous.artworkUri else null
 
+        val extras = item?.mediaMetadata?.extras
+        val extraSampleRate = if (extras != null && extras.containsKey("hoshi.sample_rate")) extras.getInt("hoshi.sample_rate") else 0
+        val extraBitDepth = if (extras != null && extras.containsKey("hoshi.bit_depth")) extras.getInt("hoshi.bit_depth") else 0
+        val extraMime = extras?.getString("hoshi.codec") ?: extras?.getString("hoshi.format") ?: "unknown"
         val sourceFormat = SourceAudioFormat(
-            mime = song?.mimeType ?: "unknown",
-            sampleRate = song?.sampleRate ?: 0,
-            bitDepth = song?.bitDepth ?: 0,
-            channels = song?.channels ?: 2
+            mime = song?.mimeType?.takeIf { it.isNotBlank() } ?: extraMime,
+            sampleRate = song?.sampleRate ?: extraSampleRate,
+            bitDepth = song?.bitDepth ?: extraBitDepth,
+            channels = song?.channels ?: 0
         )
-        
+
         val currentStatus = previous.audioPathStatus
         val sinkCap = previous.audioRoute.sinkCapability
-
-        // [V45]: Bit-perfect logic refined. We no longer claim bit-perfect just because formats match.
-        // It requires explicit verification from the routing layer which is not yet fully plumbed.
-        // For now, we set it to false and let the UI handle "No conversion detected" status.
         val bitPerfect = false
 
         val signalPath = AudioSignalPathState(
             source = sourceFormat,
             sink = sinkCap,
             status = currentStatus,
-            actualSampleRate = null, // Will be filled from telemetry if available
+            actualSampleRate = null,
             actualBitDepth = null,
             isBitPerfect = bitPerfect,
-            btClarityActive = previous.btClarityActive
+            btClarityActive = previous.btClarityActive &&
+                currentStatus != AudioPathStatus.DSP_BYPASS &&
+                currentStatus != AudioPathStatus.DSP_ERROR
         )
 
         val shouldRefreshQueue = (refreshQueue || previous.queueMediaIds.isEmpty() || previous.queueSongs.isEmpty()) && !isTransitioning

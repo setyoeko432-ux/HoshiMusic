@@ -7,7 +7,10 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -30,8 +33,19 @@ object BtClarityBridge {
     val active: StateFlow<Boolean> = _active.asStateFlow()
     private val _a2dpPresent = MutableStateFlow(false)
 
-    /** Ada sink A2DP terhubung? (dipakai mode FORCE) */
+    /** Ada sink A2DP terhubung dan aktif sebagai output? (dipakai mode FORCE) */
     val a2dpPresent: StateFlow<Boolean> = _a2dpPresent.asStateFlow()
+
+    @Volatile
+    private var refreshCallback: (() -> Unit)? = null
+
+    fun registerRefreshCallback(callback: (() -> Unit)?) {
+        refreshCallback = callback
+    }
+
+    fun requestRefresh() {
+        refreshCallback?.invoke()
+    }
 
     fun update(value: Boolean) {
         if (_active.value != value) {
@@ -53,12 +67,12 @@ object BtClarityBridge {
  * virtual bass dibatasi, apapun preset yang dipilih user.
  *
  * Strategi deteksi (semua dibungkus runCatching — tidak boleh crash):
- *  1. AudioDeviceCallback (tanpa permission) -> ada sink TYPE_BLUETOOTH_A2DP?
+ *  1. AudioDeviceCallback (tanpa permission) + A2DP broadcast -> ada sink BT aktif?
  *  2. Klasifikasi "speaker" via BluetoothClass (LOUDSPEAKER/PORTABLE/HIFI);
  *     fallback heuristik nama produk bila BLUETOOTH_CONNECT belum diizinkan.
  *  3. Cek codec lewat refleksi (BluetoothA2dp#getCodecStatus bukan API publik).
  *     Guard aktif bila codec SBC ATAU tidak diketahui, dan TIDAK aktif bila
- *     codec jelas AAC/aptX/LDAC.
+ *     codec jelas AAC/aptX/LDAC/LC3.
  */
 class BluetoothClarityMonitor(
     context: Context,
@@ -74,12 +88,40 @@ class BluetoothClarityMonitor(
     private var btAdapter: BluetoothAdapter? =
         (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
 
+    private val btReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!registered) return
+            when (intent?.action) {
+                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+                BluetoothA2dp.ACTION_PLAYING_STATE_CHANGED,
+                ACTION_CODEC_CONFIG_CHANGED,
+                BluetoothAdapter.ACTION_STATE_CHANGED -> evaluate()
+            }
+        }
+    }
+
     // ====== Public API ======
 
     fun register() {
         if (registered) return
         registered = true
+        BtClarityBridge.registerRefreshCallback { mainHandler.post { refresh() } }
         runCatching { audioManager.registerAudioDeviceCallback(deviceCallback, mainHandler) }
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(BluetoothA2dp.ACTION_PLAYING_STATE_CHANGED)
+                addAction(ACTION_CODEC_CONFIG_CHANGED)
+                addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            }
+            ContextCompat.registerReceiver(
+                appContext,
+                btReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }.onFailure { Log.w(TAG, "Gagal register receiver A2DP", it) }
+
         btAdapter?.let { adapter ->
             runCatching {
                 adapter.getProfileProxy(appContext, profileListener, BluetoothProfile.A2DP)
@@ -91,17 +133,27 @@ class BluetoothClarityMonitor(
     fun unregister() {
         if (!registered) return
         registered = false
+        BtClarityBridge.registerRefreshCallback(null)
         runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+        runCatching { appContext.unregisterReceiver(btReceiver) }
         a2dpProxy?.let { proxy ->
             runCatching { btAdapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
         }
         a2dpProxy = null
         emit(false)
+        BtClarityBridge.updatePresence(false)
     }
 
     /** Dipanggil ulang saat izin BLUETOOTH_CONNECT baru saja diberikan. */
     fun refresh() {
         if (!registered) return
+        if (a2dpProxy == null) {
+            btAdapter?.let { adapter ->
+                runCatching {
+                    adapter.getProfileProxy(appContext, profileListener, BluetoothProfile.A2DP)
+                }
+            }
+        }
         evaluate()
     }
 
@@ -143,21 +195,22 @@ class BluetoothClarityMonitor(
                             it.type == AudioDeviceInfo.TYPE_BLE_HEADSET))
             }
 
-            Log.i(TAG, "[BTGuard] evaluate: btSinks=${btSinks.size} perm=${hasBtPermission()} proxy=${a2dpProxy != null}")
-            BtClarityBridge.updatePresence(btSinks.isNotEmpty())
-
             // Periksa apakah output aktif sebenarnya adalah Bluetooth
             // (Jika ada USB DAC atau wired headset/headphone, sistem memprioritaskan jalur kabel)
             val isWiredOrUsbActive = outputs.any { it.type in WIRED_OR_USB_TYPES }
-            val sink = btSinks.firstOrNull()
+            val btActiveAsOutput = btSinks.isNotEmpty() && !isWiredOrUsbActive
 
+            Log.i(TAG, "[BTGuard] evaluate: btSinks=${btSinks.size} wiredOrUsb=$isWiredOrUsbActive perm=${hasBtPermission()} proxy=${a2dpProxy != null}")
+            BtClarityBridge.updatePresence(btActiveAsOutput)
+
+            val sink = btSinks.firstOrNull()
             if (sink == null || isWiredOrUsbActive) {
                 emit(false)
                 return
             }
 
             val name = runCatching { sink.productName?.toString() }.getOrNull().orEmpty()
-            Log.i(TAG, "[BTGuard] sink: name='$name'")
+            Log.i(TAG, "[BTGuard] sink: name='$name' type=${sink.type}")
 
             val spk = classifySpeaker(sink)
             val sbc = isSbcOrUnknownCodec(sink)
@@ -179,6 +232,11 @@ class BluetoothClarityMonitor(
      * Fallback nama produk dipakai bila BluetoothClass tak tersedia (izin belum diberikan).
      */
     private fun classifySpeaker(sink: AudioDeviceInfo): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (sink.type == AudioDeviceInfo.TYPE_BLE_HEADSET) return false
+            if (sink.type == AudioDeviceInfo.TYPE_BLE_SPEAKER) return true
+        }
+
         val btDevice: BluetoothDevice? = if (hasBtPermission()) {
             // connectedDevices butuh BLUETOOTH_CONNECT — tangani SecurityException eksplisit.
             try {
@@ -228,8 +286,16 @@ class BluetoothClarityMonitor(
         return !HEADPHONE_NAME_HINT.containsMatchIn(name)
     }
 
-    /** true => codec SBC atau tidak dapat ditentukan; false => codec modern (AAC/aptX/LDAC). */
+    /** true => codec SBC atau tidak dapat ditentukan; false => codec modern (AAC/aptX/LDAC/LC3). */
     private fun isSbcOrUnknownCodec(sink: AudioDeviceInfo): Boolean {
+        // LE Audio (BLE) menggunakan LC3, bukan SBC A2DP
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            (sink.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                sink.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+        ) {
+            return false
+        }
+
         val devices: List<BluetoothDevice>? = if (hasBtPermission()) {
             try {
                 a2dpProxy?.connectedDevices
@@ -286,6 +352,7 @@ class BluetoothClarityMonitor(
 
     private companion object {
         const val TAG = "HoshiDsp"
+        const val ACTION_CODEC_CONFIG_CHANGED = "android.bluetooth.a2dp.profile.action.CODEC_CONFIG_CHANGED"
 
         val WIRED_OR_USB_TYPES = setOf(
             AudioDeviceInfo.TYPE_USB_DEVICE,
@@ -311,7 +378,7 @@ class BluetoothClarityMonitor(
         }.getOrNull()
 
         val HEADPHONE_NAME_HINT = Regex(
-            "buds|headphone|headset|earphone|earbud|airpod|galaxy\\s*buds|wf[- ]|wh[- ]|xm[0-9]|iem|tws",
+            "buds|headphone|headset|earphone|earbud|airpod|galaxy\\\\s*buds|wf[- ]|wh[- ]|xm[0-9]|iem|tws",
             RegexOption.IGNORE_CASE
         )
     }

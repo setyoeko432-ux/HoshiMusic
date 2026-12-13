@@ -22,7 +22,9 @@ object MediaMapper {
         // [B4] Merge logic based on source quality:
         // fresh verified > existing verified > fresh fallback > existing fallback
         
-        val useFreshTechnical = song.isFormatVerified || !existing.isFormatVerified
+        val isMediaStoreRescan = song.metadataScanStatus == ScanStatus.PENDING && !song.isFormatVerified
+        val hasExistingDeepScan = existing.lastScannedMs > 0L || existing.metadataScanStatus != ScanStatus.PENDING.name
+        val useFreshTechnical = song.isFormatVerified || (!existing.isFormatVerified && !(isMediaStoreRescan && hasExistingDeepScan))
         val useFreshStatus = song.metadataScanStatus != ScanStatus.PENDING &&
                 song.metadataScannedAt >= existing.metadataScannedAt
         

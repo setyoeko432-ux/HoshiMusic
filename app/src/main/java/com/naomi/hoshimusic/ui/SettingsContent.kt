@@ -25,7 +25,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,68 +39,12 @@ import kotlin.math.abs
 
 internal enum class SettingsCategory(
     val title: String,
-    val icon: ImageVector,
 ) {
-    LIBRARY_LYRICS(
-        title = "Perpustakaan & Lirik",
-        icon = Icons.Rounded.LibraryMusic,
-    ),
-    PLAYBACK_ENGINE(
-        title = "Pemutaran & Mesin Audio",
-        icon = Icons.Rounded.PlayCircle,
-    ),
-    DSP_ACOUSTICS(
-        title = "DSP & Akustik",
-        icon = Icons.Rounded.GraphicEq,
-    ),
-    APPEARANCE(
-        title = "Antarmuka",
-        icon = Icons.Rounded.Palette,
-    ),
-    ABOUT(
-        title = "Lainnya",
-        icon = Icons.Rounded.Info,
-    ),
-}
-
-private data class CategoryM3Colors(
-    val container: Color,
-    val onContainer: Color,
-    val accent: Color,
-)
-
-@Composable
-private fun rememberCategoryM3Colors(category: SettingsCategory): CategoryM3Colors {
-    val cs = MaterialTheme.colorScheme
-    return remember(category, cs) {
-        when (category) {
-            SettingsCategory.LIBRARY_LYRICS -> CategoryM3Colors(
-                container = cs.primaryContainer,
-                onContainer = cs.onPrimaryContainer,
-                accent = cs.primary,
-            )
-            SettingsCategory.PLAYBACK_ENGINE -> CategoryM3Colors(
-                container = cs.secondaryContainer,
-                onContainer = cs.onSecondaryContainer,
-                accent = cs.secondary,
-            )
-            SettingsCategory.DSP_ACOUSTICS -> CategoryM3Colors(
-                container = cs.tertiaryContainer,
-                onContainer = cs.onTertiaryContainer,
-                accent = cs.tertiary,
-            )
-            SettingsCategory.APPEARANCE -> CategoryM3Colors(
-                container = cs.primaryContainer.copy(alpha = 0.72f),
-                onContainer = cs.onPrimaryContainer,
-                accent = cs.primary,
-            )
-            SettingsCategory.ABOUT -> CategoryM3Colors(
-                container = cs.surfaceContainerHighest,
-                onContainer = cs.onSurfaceVariant,
-                accent = cs.onSurfaceVariant,
-            )
-        }
-    }
+    LIBRARY_LYRICS(title = "Perpustakaan & Lirik"),
+    PLAYBACK_ENGINE(title = "Pemutaran & Mesin Audio"),
+    DSP_ACOUSTICS(title = "DSP & Akustik"),
+    APPEARANCE(title = "Antarmuka"),
+    ABOUT(title = "Lainnya"),
 }
 
 @Composable
@@ -145,8 +88,6 @@ internal fun SettingsContent(
     onToggleLowLatencyAudio: (Boolean) -> Unit = {},
     lowDeviceFeatureEnabled: Boolean = false,
     onToggleLowDeviceFeature: (Boolean) -> Unit = {},
-    routeProfiles: Map<String, String>,
-    onClearRouteProfiles: () -> Unit,
     onActiveMainScreenChange: (MainScreen) -> Unit,
     selectedCategory: SettingsCategory? = null,
     onSelectCategory: (SettingsCategory?) -> Unit = {},
@@ -162,31 +103,6 @@ internal fun SettingsContent(
         ?: DspPresets.builtinById(dspPresetId)?.title ?: "Reference"
     val isLowDevice = LocalLowDeviceMode.current
 
-    val libraryBadge = remember(selectedMusicFolder, romanizationEnabled, translationMode) {
-        val folderStatus = if (selectedMusicFolder.isNullOrBlank()) "Semua folder" else "Folder khusus"
-        val lyricStatus = when {
-            translationMode -> "Terjemahan"
-            romanizationEnabled -> "Romanisasi"
-            else -> "Lirik standar"
-        }
-        "$folderStatus • $lyricStatus"
-    }
-    val playbackBadge = remember(gaplessEnabled, lowLatencyAudioEnabled, boutiqueBypassEnabled) {
-        val activeCount = listOf(gaplessEnabled, lowLatencyAudioEnabled, boutiqueBypassEnabled).count { it }
-        if (lowLatencyAudioEnabled) "AAudio aktif • $activeCount fitur" else "$activeCount fitur aktif"
-    }
-    val dspBadge = remember(dspEnabled, selectedDspTitle) {
-        if (dspEnabled) "Aktif • $selectedDspTitle" else "Nonaktif • $selectedDspTitle"
-    }
-    val appearanceBadge = remember(appTheme, lowDeviceFeatureEnabled) {
-        val themeLabel = when (appTheme) {
-            1 -> "Terang"
-            2 -> "Gelap"
-            else -> "Sistem"
-        }
-        if (lowDeviceFeatureEnabled) "$themeLabel • Ringan" else themeLabel
-    }
-    val aboutBadge = "v${BuildConfig.VERSION_NAME}"
 
     AnimatedContent(
         targetState = selectedCategory,
@@ -217,40 +133,30 @@ internal fun SettingsContent(
                 item(key = "cat_library", contentType = "category_card") {
                     SettingsCategoryCard(
                         category = SettingsCategory.LIBRARY_LYRICS,
-                        statusText = libraryBadge,
-                        active = !selectedMusicFolder.isNullOrBlank() || romanizationEnabled || translationMode,
                         onClick = { onSelectCategory(SettingsCategory.LIBRARY_LYRICS) },
                     )
                 }
                 item(key = "cat_playback", contentType = "category_card") {
                     SettingsCategoryCard(
                         category = SettingsCategory.PLAYBACK_ENGINE,
-                        statusText = playbackBadge,
-                        active = gaplessEnabled || lowLatencyAudioEnabled || boutiqueBypassEnabled,
                         onClick = { onSelectCategory(SettingsCategory.PLAYBACK_ENGINE) },
                     )
                 }
                 item(key = "cat_dsp", contentType = "category_card") {
                     SettingsCategoryCard(
                         category = SettingsCategory.DSP_ACOUSTICS,
-                        statusText = dspBadge,
-                        active = dspEnabled,
                         onClick = { onSelectCategory(SettingsCategory.DSP_ACOUSTICS) },
                     )
                 }
                 item(key = "cat_appearance", contentType = "category_card") {
                     SettingsCategoryCard(
                         category = SettingsCategory.APPEARANCE,
-                        statusText = appearanceBadge,
-                        active = lowDeviceFeatureEnabled,
                         onClick = { onSelectCategory(SettingsCategory.APPEARANCE) },
                     )
                 }
                 item(key = "cat_about", contentType = "category_card") {
                     SettingsCategoryCard(
                         category = SettingsCategory.ABOUT,
-                        statusText = aboutBadge,
-                        active = false,
                         onClick = { onSelectCategory(SettingsCategory.ABOUT) },
                     )
                 }
@@ -282,7 +188,7 @@ internal fun SettingsContent(
                 ) {
                     when (category) {
                         SettingsCategory.LIBRARY_LYRICS -> item(key = "grp_library", contentType = "settings_group") {
-                            SettingsGroupCard(title = "Perpustakaan & Lirik") {
+                            SettingsGroupCard {
                 SettingsClickRow(
                     icon = Icons.Rounded.FolderSpecial,
                     title = "Folder Musik Utama",
@@ -316,7 +222,7 @@ internal fun SettingsContent(
             }
                         }
                         SettingsCategory.PLAYBACK_ENGINE -> item(key = "grp_playback", contentType = "settings_group") {
-                            SettingsGroupCard(title = "Pemutaran & Mesin Audio") {
+                            SettingsGroupCard {
                 SettingsToggle(
                     icon = Icons.Rounded.Tune,
                     title = "Gapless Playback",
@@ -328,7 +234,7 @@ internal fun SettingsContent(
                 SettingsToggle(
                     icon = Icons.Rounded.FastForward,
                     title = "Auto Skip Intro & Outro",
-                    subtitle = "Lewati intro dan outro secara otomatis menggunakan data lirik",
+                    subtitle = "Lewati intro panjang & outro hening otomatis berdasarkan lirik tersinkron dan deteksi vokal",
                     checked = autoSkipIntroOutro,
                     onCheckedChange = onToggleAutoSkip
                 )
@@ -359,7 +265,7 @@ internal fun SettingsContent(
             }
                         }
                         SettingsCategory.DSP_ACOUSTICS -> item(key = "grp_dsp", contentType = "settings_group") {
-                            SettingsGroupCard(title = "DSP & Akustik") {
+                            SettingsGroupCard {
                 SettingsToggle(
                     icon = Icons.Rounded.GraphicEq,
                     title = "DSP Engine",
@@ -387,16 +293,16 @@ internal fun SettingsContent(
                     icon = Icons.Rounded.BluetoothAudio,
                     title = "BT Clarity Guard",
                     subtitle = when {
-                        !hasBluetoothPermission -> "Izin Bluetooth diperlukan untuk deteksi codec"
-                        btGuardMode == 1 -> "Selalu aktif saat speaker BT terhubung"
+                        btGuardMode == 1 -> "Selalu aktif saat perangkat BT terhubung"
                         btGuardMode == 2 -> "Mati — tanpa de-mud otomatis"
-                        else -> "Auto: aktif saat codec SBC/generik"
+                        !hasBluetoothPermission -> "Izin Bluetooth diperlukan untuk deteksi codec (Mode Auto)"
+                        else -> "Auto: aktif saat speaker BT / codec SBC"
                     },
                     onClick = {
-                        if (!hasBluetoothPermission) onRequestBluetoothPermission()
+                        if (!hasBluetoothPermission && btGuardMode == 0) onRequestBluetoothPermission()
                         else showBtGuardDialog = true
                     },
-                    active = hasBluetoothPermission && btGuardMode != 2
+                    active = btGuardMode == 1 || (hasBluetoothPermission && btGuardMode == 0)
                 )
                 SettingsDivider()
                 SettingsToggle(
@@ -436,38 +342,10 @@ internal fun SettingsContent(
                         active = true
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 72.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Profil perangkat aktif: ${routeProfiles.size} tersimpan",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    FilledTonalButton(
-                        enabled = routeProfiles.isNotEmpty(),
-                        onClick = onClearRouteProfiles,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Text(
-                            text = "Hapus",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
             }
                         }
                         SettingsCategory.APPEARANCE -> item(key = "grp_appearance", contentType = "settings_group") {
-                            SettingsGroupCard(title = "Antarmuka") {
+                            SettingsGroupCard {
                 SettingsClickRow(
                     icon = Icons.Rounded.Palette,
                     title = "Tema Aplikasi",
@@ -497,7 +375,7 @@ internal fun SettingsContent(
             }
                         }
                         SettingsCategory.ABOUT -> item(key = "grp_about", contentType = "settings_group") {
-                            SettingsGroupCard(title = "Lainnya") {
+                            SettingsGroupCard {
                 SettingsClickRow(
                     icon = Icons.Rounded.HistoryEdu,
                     title = "Catatan Perubahan (Patch Notes)",
@@ -563,11 +441,8 @@ internal fun SettingsContent(
 @Composable
 private fun SettingsCategoryCard(
     category: SettingsCategory,
-    statusText: String,
-    active: Boolean,
     onClick: () -> Unit,
 ) {
-    val m3Colors = rememberCategoryM3Colors(category)
     Card(
         onClick = onClick,
         modifier = Modifier
@@ -581,51 +456,23 @@ private fun SettingsCategoryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(
-                color = if (active) m3Colors.container else MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = category.icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = if (active) m3Colors.onContainer else m3Colors.accent,
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = category.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = if (active) m3Colors.container else MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Text(
-                        text = statusText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (active) m3Colors.onContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            Text(
+                text = category.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = if (active) m3Colors.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

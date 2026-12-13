@@ -82,19 +82,25 @@ data class Song(
     fun getQualityLabel(): String? = QualityResolver.resolve(this).label.takeIf { it.isNotBlank() }
 
     fun getCleanFormat(): String {
-        if (isFormatVerified) {
+        if (isFormatVerified && (!container.isNullOrBlank() || !codec.isNullOrBlank())) {
             return AudioFormatInfo(container, codec).getCanonicalLabel()
         }
-        
         if (!format.isNullOrBlank()) return format.uppercase()
-        val raw = mimeType.substringAfter('/').uppercase()
+        val raw = mimeType.substringAfter('/', "").uppercase()
         return when {
+            raw.isBlank() || raw == "*" -> ""
             raw.contains("MPEG") || raw.contains("MP3") -> "MP3"
             raw.contains("FLAC") -> "FLAC"
             raw.contains("WAV") -> "WAV"
             raw.contains("ALAC") -> "ALAC"
+            raw.contains("AIFF") -> "AIFF"
+            raw.contains("DSF") -> "DSF"
+            raw.contains("DFF") -> "DFF"
             raw.contains("OPUS") -> "OPUS"
             raw.contains("OGG") -> "OGG"
+            raw.contains("MP4") || raw.contains("M4A") || raw.contains("AAC") -> "M4A"
+            raw.contains("WMA") || raw.contains("ASF") -> "WMA"
+            raw.contains("APE") -> "APE"
             else -> raw
         }
     }

@@ -343,7 +343,11 @@ fun rememberSmoothPosition(
     LaunchedEffect(realPositionState, isPlaying) {
         smoothPosition.longValue = realPositionState.value
         snapshotFlow { realPositionState.value }
-            .collect { smoothPosition.longValue = it }
+            .collect { newPos ->
+                if (!isPlaying || kotlin.math.abs(newPos - smoothPosition.longValue) > 150L) {
+                    smoothPosition.longValue = newPos
+                }
+            }
     }
 
     if (isPlaying) {

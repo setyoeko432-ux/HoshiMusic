@@ -2,6 +2,7 @@ package com.naomi.hoshimusic.ui.playback
 
 import com.naomi.hoshimusic.data.*
 import com.naomi.hoshimusic.playback.route.BtClarityBridge
+import com.naomi.hoshimusic.playback.route.BtClarityPolicy
 import com.naomi.hoshimusic.playback.dsp.CustomDspPreset
 import com.naomi.hoshimusic.playback.dsp.DspPreviewBridge
 import com.naomi.hoshimusic.playback.dsp.DspPresets
@@ -37,6 +38,7 @@ internal class PreferenceCoordinator(
                 preferences.dspPresetId,
                 preferences.customDspPresets,
                 BtClarityBridge.active,
+                BtClarityBridge.a2dpPresent,
                 preferences.btGuardMode,
                 preferences.ambienceEnabled,
                 preferences.spatialAudioEnabled,
@@ -62,17 +64,23 @@ internal class PreferenceCoordinator(
                 @Suppress("UNCHECKED_CAST")
                 val dspC = v[7] as List<CustomDspPreset>
                 val btA = v[8] as Boolean
-                val btM = v[9] as Int
-                val amb = v[10] as Boolean
-                val spatialEnabled = v[11] as Boolean
-                val spatialPreset = v[12] as Int
+                val btPresent = v[9] as Boolean
+                val btM = v[10] as Int
+                val amb = v[11] as Boolean
+                val spatialEnabled = v[12] as Boolean
+                val spatialPreset = v[13] as Int
                 @Suppress("UNCHECKED_CAST")
-                val routes = v[13] as Map<String, String>
-                val trans = v[14] as Boolean
-                val skip = v[15] as Boolean
-                val boutique = v[16] as Boolean
-                val lowLatency = v[17] as Boolean
-                val lowDeviceFeature = v[18] as Boolean
+                val routes = v[14] as Map<String, String>
+                val trans = v[15] as Boolean
+                val skip = v[16] as Boolean
+                val boutique = v[17] as Boolean
+                val lowLatency = v[18] as Boolean
+                val lowDeviceFeature = v[19] as Boolean
+                val effectiveBtClarity = BtClarityPolicy.resolveEffective(
+                    guardMode = btM,
+                    autoActive = btA,
+                    btPresent = btPresent
+                )
 
                 val oldState = mutableUiState.value
                 val normalizationChanged = oldState.normalizationEnabled != norm
@@ -101,7 +109,7 @@ internal class PreferenceCoordinator(
                         dspEnabled = dspE,
                         dspPresetId = dspP,
                         customDspPresets = dspC,
-                        btClarityActive = btA,
+                        btClarityActive = effectiveBtClarity,
                         btGuardMode = btM,
                         ambienceEnabled = amb,
                         spatialAudioEnabled = spatialEnabled,

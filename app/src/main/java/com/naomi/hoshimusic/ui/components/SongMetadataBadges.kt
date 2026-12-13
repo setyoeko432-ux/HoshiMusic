@@ -27,14 +27,16 @@ fun SongMetadataBadges(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = yearAdded,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
-            color = Color.White.copy(alpha = 0.50f)
-        )
+        if (yearAdded.isNotEmpty()) {
+            Text(
+                text = yearAdded,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                color = Color.White.copy(alpha = 0.50f)
+            )
+        }
 
         if (quality != QualityResolver.AudioQuality.NONE) {
             Surface(

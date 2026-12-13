@@ -80,6 +80,13 @@ internal fun FastBlurMiniPlayer(
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 
+    LaunchedEffect(animatedVisibilityScope.transition.currentState) {
+        if (animatedVisibilityScope.transition.currentState == EnterExitState.Visible) {
+            dragX = 0f
+            dragY = 0f
+        }
+    }
+
     val animatedX by animateFloatAsState(targetValue = dragX, spring(dampingRatio = 0.78f, stiffness = 450f), label = "x")
     val animatedY by animateFloatAsState(targetValue = dragY, spring(dampingRatio = 0.78f, stiffness = 450f), label = "y")
 
@@ -118,11 +125,12 @@ internal fun FastBlurMiniPlayer(
     val isLowSpec = rememberIsLowSpec()
     val isLowDevice = LocalLowDeviceMode.current || isLowSpec
 
+    val playerBoundsTransform = AppMotion.rememberPlayerBoundsTransform()
     val containerSharedBoundsModifier = with(sharedTransitionScope) {
         Modifier.sharedBounds(
             rememberSharedContentState(key = "active-player-container"),
             animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = AppMotion.PlayerBoundsTransform,
+            boundsTransform = playerBoundsTransform,
             zIndexInOverlay = 1f
         ).let { mod ->
             if (!isLowDevice) {
@@ -172,7 +180,7 @@ internal fun FastBlurMiniPlayer(
                     var accumY = 0f
                     detectDragGestures(
                         onDragStart = {
-                            lockedAxis = 0
+                                            lockedAxis = 0
                             accumX = 0f
                             accumY = 0f
                             dragX = 0f
@@ -222,12 +230,15 @@ internal fun FastBlurMiniPlayer(
                             } else if (lockedAxis == 1 && abs(dragX) > currentDismissThreshold) {
                                 currentHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 currentOnDismiss()
+                                dragX = 0f
+                                dragY = 0f
+                            } else {
+                                dragX = 0f
+                                dragY = 0f
                             }
                             lockedAxis = 0
                             accumX = 0f
                             accumY = 0f
-                            dragX = 0f
-                            dragY = 0f
                         }
                     )
                 }
@@ -303,7 +314,7 @@ internal fun FastBlurMiniPlayer(
                     .sharedElement(
                         rememberSharedContentState(key = "active-player-hero-artwork"),
                         animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = AppMotion.PlayerBoundsTransform,
+                        boundsTransform = playerBoundsTransform,
                         zIndexInOverlay = 2f
                     )
             }

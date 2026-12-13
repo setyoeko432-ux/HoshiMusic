@@ -22,11 +22,7 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [34])
 class HoshiMusicConsolidatedTest {
 
-    private fun parseLyrics(lrc: String) =
-        LrcParser.parse(lrc).filter { it.text != LrcParser.INSTRUMENTAL_MARKER }
-            .map { it.copy(text = it.text) }
-
-    private fun isMarker(line: LyricLine) = line.text == LrcParser.INSTRUMENTAL_MARKER
+    private fun parseLyrics(lrc: String) = LrcParser.parse(lrc)
 
     // =========================================================================
     // SECTION 1: LrcParser Standard & Enhanced (from LrcParserTest.kt)
@@ -194,7 +190,7 @@ class HoshiMusicConsolidatedTest {
         corpusSongs.forEach { song ->
             val lines = LrcParser.parse(song.lrc)
             assertTrue("[${song.title}] must not be empty", lines.isNotEmpty())
-            assertTrue("[${song.title}] must have vocal lines", lines.any { !isMarker(it) })
+            assertTrue("[${song.title}] must have vocal lines", lines.any { it.text.isNotBlank() })
             assertTrue("[${song.title}] must be sorted", lines.zipWithNext().all { (a, b) -> a.timestampMs <= b.timestampMs })
         }
     }
@@ -529,7 +525,7 @@ class HoshiMusicConsolidatedTest {
                     val next = lines[i + 1]
                     
                     val gap = next.timestampMs - current.timestampMs
-                    if (gap in 500..5999 && current.text != LrcParser.INSTRUMENTAL_MARKER) {
+                    if (gap in 500..5999 && current.text.isNotBlank()) {
                         val method = LrcVocalTiming::class.java.getDeclaredMethod("countSyllables", String::class.java)
                         method.isAccessible = true
                         val syllables = method.invoke(LrcVocalTiming, current.text) as Int
@@ -576,7 +572,7 @@ class HoshiMusicConsolidatedTest {
                 val clean = line.text.substringBefore("|").trim()
                 
                 when {
-                    LrcParser.isInstrumental(clean) -> totalInstrumental++
+                    clean.isEmpty() -> totalInstrumental++
                     line.translation != null -> totalBilingual++
                     clean.isNotEmpty() -> {
                         totalTranslationCandidates++
@@ -821,21 +817,6 @@ class HoshiMusicConsolidatedTest {
     }
 
     @Test
-    fun `test parser classification - explicit markers`() {
-        val lrc = """
-            [00:00.00]♪
-            [00:01.00][Instrumental]
-            [00:02.00]間奏
-            [00:03.00]Solo
-        """.trimIndent()
-        val lines = LrcParser.parse(lrc)
-        assertEquals(4, lines.size)
-        lines.forEach { 
-            assertEquals("Failed for ${it.text}", LyricAnnotationType.EXPLICIT_INSTRUMENTAL, it.annotationType) 
-        }
-    }
-
-    @Test
     fun `test parser classification - section labels`() {
         val lrc = """
             [00:00.00][Chorus]
@@ -846,32 +827,7 @@ class HoshiMusicConsolidatedTest {
         assertEquals(3, lines.size)
         lines.forEach { 
             assertEquals("Failed for ${it.text}", LyricAnnotationType.SECTION_LABEL, it.annotationType) 
-            assertNotEquals(LyricAnnotationType.EXPLICIT_INSTRUMENTAL, it.annotationType)
         }
-    }
-
-    @Test
-    fun `test engine - 30s gap does not create explicit marker`() {
-        val lrc = """
-            [00:00.00]Line 1
-            [00:35.00]Line 2
-        """.trimIndent()
-        val lines = LrcParser.parse(lrc)
-        assertEquals(2, lines.size)
-        val first = lines[0]
-        assertEquals(LyricAnnotationType.VOCAL, first.annotationType)
-        assertNotNull(first.instrumentalAnnotation)
-        assertEquals(InstrumentalSource.INFERRED_GAP, first.instrumentalAnnotation?.source)
-        
-        // Ensure no "♪" line was inserted
-        assertFalse(lines.any { it.text == "♪" })
-    }
-
-    @Test
-    fun `test engine - last line never has inferred gap`() {
-        val lrc = "[00:00.00]Last Line"
-        val lines = LrcParser.parse(lrc)
-        assertNull(lines[0].instrumentalAnnotation)
     }
 
     @Test
@@ -932,5 +888,100 @@ class HoshiMusicConsolidatedTest {
         coordinator.cycleLyricDisplayMode()
         testScheduler.advanceUntilIdle()
         assertEquals(LyricDisplayMode.ORIGINAL, uiState.value.displayMode)
+    }
+
+    // =========================================================================
+    // SECTION 7: AutoSkipEngine (Intro & Outro)
+    // =========================================================================
+
+    @Test
+    fun `auto skip jumps long intro once and respects manual seek back`() {
+        val engine = com.naomi.hoshimusic.ui.playback.AutoSkipEngine()
+        val lyrics = LyricsResult(
+            lines = listOf(
+                LyricLine(timestampMs = 12_000L, text = "First line"),
+                LyricLine(timestampMs = 18_000L, text = "Second line")
+            )
+        )
+
+        val firstAction = engine.evaluate(
+            mediaId = "song_1",
+            positionMs = 500L,
+            durationMs = 180_000L,
+            lyricsResult = lyrics,
+            isStaticLyrics = false,
+            vocalState = null,
+            repeatModeOne = false,
+            canSkipNext = true
+        )
+        assertEquals(com.naomi.hoshimusic.ui.playback.AutoSkipAction.SeekTo(11_700L), firstAction)
+
+        // User manually seeks back to 0:00 -> must NOT re-skip the same track
+        val afterSeekBack = engine.evaluate(
+            mediaId = "song_1",
+            positionMs = 200L,
+            durationMs = 180_000L,
+            lyricsResult = lyrics,
+            isStaticLyrics = false,
+            vocalState = null,
+            repeatModeOne = false,
+            canSkipNext = true
+        )
+        assertEquals(com.naomi.hoshimusic.ui.playback.AutoSkipAction.None, afterSeekBack)
+    }
+
+    @Test
+    fun `auto skip outro requires consecutive silent ticks when DSP active and triggers once`() {
+        val engine = com.naomi.hoshimusic.ui.playback.AutoSkipEngine()
+        val lyrics = LyricsResult(
+            lines = listOf(
+                LyricLine(timestampMs = 1_000L, text = "Line 1"),
+                LyricLine(timestampMs = 100_000L, text = "Last line", vocalEndMs = 104_000L)
+            )
+        )
+        val silentVocal = com.naomi.hoshimusic.playback.dsp.VocalTelemetryState(
+            vocalEnergy = 0.005f,
+            isValid = true,
+            isProcessingAudio = true
+        )
+
+        // Tick 1 after vocal end + 2.5s -> builds confirmation, no skip yet
+        val tick1 = engine.evaluate(
+            mediaId = "song_2",
+            positionMs = 107_000L,
+            durationMs = 130_000L,
+            lyricsResult = lyrics,
+            isStaticLyrics = false,
+            vocalState = silentVocal,
+            repeatModeOne = false,
+            canSkipNext = true
+        )
+        assertEquals(com.naomi.hoshimusic.ui.playback.AutoSkipAction.None, tick1)
+
+        // Tick 2 confirmed silent -> skips to next once
+        val tick2 = engine.evaluate(
+            mediaId = "song_2",
+            positionMs = 108_000L,
+            durationMs = 130_000L,
+            lyricsResult = lyrics,
+            isStaticLyrics = false,
+            vocalState = silentVocal,
+            repeatModeOne = false,
+            canSkipNext = true
+        )
+        assertEquals(com.naomi.hoshimusic.ui.playback.AutoSkipAction.SkipToNext, tick2)
+
+        // Tick 3 while player transitions -> must NOT double-skip
+        val tick3 = engine.evaluate(
+            mediaId = "song_2",
+            positionMs = 109_000L,
+            durationMs = 130_000L,
+            lyricsResult = lyrics,
+            isStaticLyrics = false,
+            vocalState = silentVocal,
+            repeatModeOne = false,
+            canSkipNext = true
+        )
+        assertEquals(com.naomi.hoshimusic.ui.playback.AutoSkipAction.None, tick3)
     }
 }

@@ -90,6 +90,9 @@ internal fun DefaultAlbumView(
         BoxWithConstraints(Modifier.fillMaxSize().padding(if (isCompactForLandscape) PaddingValues(0.dp) else padding)) {
             val isNarrowWidth = maxWidth < 360.dp
             val isShortHeight = maxHeight < 560.dp
+            val hasSyncedLyricsPreview = remember(state.lyrics) {
+                state.lyrics.lines.isNotEmpty() && !isStaticLyrics(state.lyrics)
+            }
             val horizontalPad = if (isNarrowWidth) 16.dp else 24.dp
 
             val artworkSize = if (isCompactForLandscape) {
@@ -132,13 +135,12 @@ internal fun DefaultAlbumView(
                         border = null,
                         modifier = Modifier.size(artworkSize)
                     ) {
+                        val playerBoundsTransform = AppMotion.rememberPlayerBoundsTransform()
                         val artworkModifier = with(sharedTransitionScope) {
                             Modifier.sharedElement(
                                 rememberSharedContentState(key = "active-player-hero-artwork"),
                                 animatedVisibilityScope = animatedVisibilityScope,
-                                boundsTransform = { _, _ ->
-                                    tween(durationMillis = 400, easing = FastOutSlowInEasing)
-                                },
+                                boundsTransform = playerBoundsTransform,
                                 zIndexInOverlay = 2f
                             )
                         }
@@ -218,7 +220,7 @@ internal fun DefaultAlbumView(
                     }
                 }
 
-                if (!isCompactForLandscape) {
+                if (!isCompactForLandscape && hasSyncedLyricsPreview) {
                     item(key = "lyrics_preview", contentType = "lyrics_preview") {
                         LyricsPreviewSection(
                             lyrics = state.lyrics,

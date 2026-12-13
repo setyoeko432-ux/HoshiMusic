@@ -423,9 +423,7 @@ private fun EditorGrid(
         return
     }
 
-    val editableLines = remember(lyricsLines) {
-        lyricsLines.filter { it.text != "♪" }
-    }
+    val editableLines = lyricsLines
     val listState = rememberLazyListState()
 
     Column(modifier = Modifier.fillMaxSize()) {

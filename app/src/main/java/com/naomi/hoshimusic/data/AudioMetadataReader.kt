@@ -98,7 +98,7 @@ class AudioMetadataReader(private val context: Context) {
         // ---- Honest merge: read-or-null, never fabricated --------------------
         val sampleRate = wav?.sampleRate
             ?: tags?.sampleRate
-            ?: extractorInfo?.sampleRate
+            ?: MetadataSanitizer.sanitizeSampleRate(extractorInfo?.sampleRate)
             ?: MetadataSanitizer.sanitizeSampleRate(mmr?.sampleRate)
 
         val bitDepth = wav?.bitDepth
@@ -107,7 +107,7 @@ class AudioMetadataReader(private val context: Context) {
 
         val channels = wav?.channels
             ?: tags?.channels
-            ?: extractorInfo?.channels
+            ?: MetadataSanitizer.sanitizeChannels(extractorInfo?.channels)
 
         // [A3] Differentiated Format/Codec Identification
         val formatInfo = resolveFormatInfo(
@@ -115,6 +115,7 @@ class AudioMetadataReader(private val context: Context) {
             sniffed = sniffed,
             extractor = extractorInfo,
             mmr = mmr,
+            wav = wav,
             mimeType = mimeType,
             extension = absolutePath?.substringAfterLast('.', "")
         )
@@ -191,6 +192,7 @@ class AudioMetadataReader(private val context: Context) {
         sniffed: MagicSniffer.SniffResult?,
         extractor: ExtractorInfo?,
         mmr: MmrProbe?,
+        wav: WavHeaderParser.WavInfo?,
         mimeType: String,
         extension: String?
     ): AudioFormatInfo {
@@ -221,11 +223,17 @@ class AudioMetadataReader(private val context: Context) {
             }
         }
 
+        val wavCodec = when (wav?.formatCode) {
+            WavHeaderParser.FORMAT_IEEE_FLOAT -> "FLOAT"
+            WavHeaderParser.FORMAT_PCM -> "PCM"
+            else -> null
+        }
+
         // Mid confidence: Magic Sniffer
         if (sniffed != null) {
             return AudioFormatInfo(
                 sniffed.container,
-                sniffed.codec ?: tagCodec ?: extractorCodec,
+                wavCodec ?: sniffed.codec ?: tagCodec ?: extractorCodec,
                 DetectionSource.MAGIC_BYTES,
                 true
             )

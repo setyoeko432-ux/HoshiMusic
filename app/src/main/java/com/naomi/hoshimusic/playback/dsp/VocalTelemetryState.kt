@@ -10,6 +10,6 @@ data class VocalTelemetryState(
     val vocalEnergy: Float,
     val isValid: Boolean,
     val isProcessingAudio: Boolean,
-    val frameProgress: Long,
-    val updatedAtMs: Long
+    val frameProgress: Long = 0L,
+    val updatedAtMs: Long = 0L
 )

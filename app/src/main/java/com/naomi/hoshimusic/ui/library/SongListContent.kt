@@ -53,6 +53,7 @@ internal fun SongList(
                 onToggleFavorite = { onToggleFavorite(song.stableId) },
                 onSwipeQueue = { onAddToQueue(song) },
                 onAction = { onOpenActions(song) },
+                showFavoriteButton = false,
             )
         }
     }

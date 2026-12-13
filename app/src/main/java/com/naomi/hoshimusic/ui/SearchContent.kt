@@ -8,6 +8,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -60,6 +62,7 @@ internal fun SearchContent(
     onToggleFavorite: (String) -> Unit,
     onAddToQueue: (Song) -> Unit,
     onOpenActions: (Song) -> Unit,
+    isVisible: Boolean = true,
 ) {
     val isLowDevice = LocalLowDeviceMode.current
     val focusRequester = remember { FocusRequester() }
@@ -67,8 +70,12 @@ internal fun SearchContent(
     val keyboardController = LocalSoftwareKeyboardController.current
     val resultListState = rememberLazyListState()
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+    LaunchedEffect(isVisible) {
+        if (isVisible) {
+            kotlinx.coroutines.delay(100)
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        }
     }
 
     LaunchedEffect(searchState.results, searchState.scope) {
@@ -81,12 +88,18 @@ internal fun SearchContent(
         onClose()
     }
 
-    BackHandler(onBack = handleClose)
+    BackHandler(enabled = isVisible, onBack = handleClose)
 
+    val rootInteractionSource = remember { MutableInteractionSource() }
     Column(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .clickable(
+                interactionSource = rootInteractionSource,
+                indication = null,
+                onClick = {}
+            )
             .windowInsetsPadding(
                 WindowInsets.navigationBars.union(
                     WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
@@ -364,6 +377,7 @@ internal fun SearchContent(
                                     onRecordSearchHistory(searchState.query)
                                 }
                                 keyboardController?.hide()
+                                focusManager.clearFocus()
                                 onPlaySongs(songs, index)
                             },
                             onToggleFavorite = onToggleFavorite,

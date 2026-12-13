@@ -63,6 +63,7 @@ internal fun SongRow(
     onAction: () -> Unit,
     actionIcon: ImageVector = Icons.Rounded.MoreVert,
     actionDescription: String = "Tindakan lagu",
+    showFavoriteButton: Boolean = true,
 ) {
     val dragOffset = remember(song.stableId) { Animatable(0f) }
     val swipeDirection by remember(song.stableId) {
@@ -252,7 +253,7 @@ internal fun SongRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val artistText = if (song.romanizedArtist.isNullOrBlank()) song.artist else "${song.artist} (${song.romanizedArtist})"
                     Text(
-                        text = "$artistText • $techSummary",
+                        text = if (techSummary.isNotBlank()) "$artistText • $techSummary" else artistText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall,
@@ -260,14 +261,16 @@ internal fun SongRow(
                     )
                 }
             }
-            MotionIconButton(
-                onClick = onToggleFavorite,
-                imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = if (isFavorite) "Hapus favorit" else "Tambah favorit",
-                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(46.dp),
-                iconSize = 22.dp,
-            )
+            if (showFavoriteButton) {
+                MotionIconButton(
+                    onClick = onToggleFavorite,
+                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Hapus favorit" else "Tambah favorit",
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(46.dp),
+                    iconSize = 22.dp,
+                )
+            }
             MotionIconButton(
                 onClick = onAction,
                 imageVector = actionIcon,

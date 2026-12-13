@@ -1,7 +1,6 @@
 package com.naomi.hoshimusic.data
 
 import androidx.compose.runtime.Immutable
-import com.naomi.hoshimusic.data.lrc.InstrumentalAnnotation
 import com.naomi.hoshimusic.data.lrc.LyricAnnotationType
 
 @Immutable
@@ -52,21 +51,8 @@ data class LyricLine(
     val translation: String? = null,
     /** [V11]: Hasil romanisasi/transliterasi lirik. */
     val romanizedText: String? = null,
-    /** [V32]: Data gap instrumental terstruktur (Legacy). */
-    @Deprecated("Use instrumentalAnnotation instead")
-    val instrumentalGap: InstrumentalGap? = null,
     /** [V33]: Tipe klasifikasi baris lirik. */
     val annotationType: LyricAnnotationType = LyricAnnotationType.VOCAL,
-    /** [V33]: Metadata instrumental terstruktur. */
-    val instrumentalAnnotation: InstrumentalAnnotation? = null,
-)
-
-/** [V32]: Representasi jeda instrumental antara baris ini dan baris berikutnya. */
-@Immutable
-data class InstrumentalGap(
-    val earliestStartMs: Long,
-    val nextLyricTimestampMs: Long,
-    val confidence: Float
 )
 
 /** [V32]: Tingkat kepercayaan timing vokal. */

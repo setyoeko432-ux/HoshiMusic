@@ -1,6 +1,5 @@
 package com.naomi.hoshimusic.data.lrc
 
-import com.naomi.hoshimusic.data.lrc.LrcConstants.INSTRUMENTAL_MARKER
 import com.naomi.hoshimusic.data.lrc.LrcTimestampParser.TOKEN_TIME_REGEX
 
 internal object LrcNormalizer {
@@ -9,25 +8,12 @@ internal object LrcNormalizer {
     val METADATA_REGEX = Regex("^\\[(ti|ar|al|by|re|ve|length|offset|plain):.*]", RegexOption.IGNORE_CASE)
     val GENDER_MARKERS_REGEX = Regex("^[MFD]:\\s*", RegexOption.IGNORE_CASE)
 
-    private val EXPLICIT_INSTRUMENTAL_REGEX = Regex(
-        "^[\\[({]?(?:instrumental|interlude|solo|(?:guitar|piano|drum|sax|synth|violin|bass|fiddle)\\s*solo|間奏|イントロ|アウトロ|간주|♪|♫|♬)[\\])}]?$",
-        RegexOption.IGNORE_CASE
-    )
-
     private val SECTION_LABEL_REGEX = Regex(
         "^[\\[({]?(?:verse(?:\\s*\\d+)?|chorus|pre-chorus|post-chorus|hook|bridge|intro|outro|refrain|drop|breakdown|music|melody|melodi|jeda|intermezzo)[\\])}]?$",
         RegexOption.IGNORE_CASE
     )
 
     private val SEPARATOR_REGEX = Regex("^(?:—+|…+|\\.{2,}|[*\\-]{3,})$")
-
-    fun isInstrumental(text: String): Boolean {
-        val clean = text.trim()
-        return clean == INSTRUMENTAL_MARKER ||
-                clean == "♪ • • •" ||
-                clean == "•••" ||
-                EXPLICIT_INSTRUMENTAL_REGEX.matches(clean)
-    }
 
     fun isSectionLabel(text: String): Boolean {
         val clean = text.trim()
@@ -37,6 +23,11 @@ internal object LrcNormalizer {
     fun isSeparator(text: String): Boolean {
         val clean = text.trim()
         return SEPARATOR_REGEX.matches(clean)
+    }
+
+    fun isInstrumental(text: String): Boolean {
+        val clean = text.trim()
+        return clean.equals("instrumental", ignoreCase = true) || clean.equals("[instrumental]", ignoreCase = true)
     }
 
     fun stripOrphanTags(input: String): Pair<String, Int> {

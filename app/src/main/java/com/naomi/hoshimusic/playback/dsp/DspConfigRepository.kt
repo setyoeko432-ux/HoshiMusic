@@ -4,6 +4,7 @@ package com.naomi.hoshimusic.playback.dsp
 
 import com.naomi.hoshimusic.data.UserPreferences
 import com.naomi.hoshimusic.playback.route.BtClarityBridge
+import com.naomi.hoshimusic.playback.route.BtClarityPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -42,11 +43,11 @@ class DspConfigRepository(
             ambienceEnabled = ambience
         )
 
-        val effectiveBtClarity = when (guardMode) {
-            1 -> a2dpPresent
-            2 -> false
-            else -> btActive
-        }
+        val effectiveBtClarity = BtClarityPolicy.resolveEffective(
+            guardMode = guardMode,
+            autoActive = btActive,
+            btPresent = a2dpPresent
+        )
 
         DspRuntimeConfig(
             enabled = enabled,

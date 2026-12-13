@@ -23,7 +23,7 @@ internal object LrcVocalTiming {
         nextLyricTimestampMs: Long? = null
     ): VocalEndEstimate {
         val cleanText = line.text.substringBefore("|").trim()
-        if (cleanText.isEmpty() || line.text == LrcConstants.INSTRUMENTAL_MARKER) {
+        if (cleanText.isEmpty()) {
             return VocalEndEstimate(line.timestampMs, VocalTimingConfidence.LOW)
         }
 

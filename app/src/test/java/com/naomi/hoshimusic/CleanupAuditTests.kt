@@ -26,7 +26,7 @@ class CleanupAuditTests {
             [99:99.99]Broken timestamp
             [00:20.00]Line 2
         """.trimIndent()
-        val lines: List<LyricLine> = LrcParser.parse(lrc).filter { it.text != LrcParser.INSTRUMENTAL_MARKER }
+        val lines: List<LyricLine> = LrcParser.parse(lrc)
         
         // Offset -5000ms shifts 10s to 5s
         val first = lines[0]
@@ -64,9 +64,9 @@ class CleanupAuditTests {
         assertEquals(com.naomi.hoshimusic.util.AudioQuality.HI_RES, 
             helper.resolveQuality("audio/flac", null, 96000, 24, null))
         
-        // Hi-Res (>16bit)
+        // Hi-Res (>=48k AND >=24bit)
         assertEquals(com.naomi.hoshimusic.util.AudioQuality.HI_RES, 
-            helper.resolveQuality("audio/wav", null, 44100, 24, null))
+            helper.resolveQuality("audio/wav", null, 48000, 24, null))
             
         // Standard Lossless
         assertEquals(com.naomi.hoshimusic.util.AudioQuality.LOSSLESS, 

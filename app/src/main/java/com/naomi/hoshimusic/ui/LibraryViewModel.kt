@@ -119,7 +119,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         } else {
             DerivedLibraryLists(
                 carouselSongs = list.groupBy { it.album.ifBlank { it.title } }
-                    .map { it.value.first() }
+                    .map { it.value.random() }
+                    .shuffled()
                     .take(10),
                 recentlyAdded = list.sortedByDescending { it.dateAddedMs }.take(10),
                 albumGroups = MusicGrouping.albumGroups(list),

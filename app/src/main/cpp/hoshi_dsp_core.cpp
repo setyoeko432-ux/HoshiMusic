@@ -357,7 +357,11 @@ void DspEngine::setupStaticCoefficients() {
     analyzeHighR.setHighPass(fs, 4500.0f, 0.707f);
 
     mSubCut.setHighPass(fs, tuning::kSubCutHpHz, 0.707f);
-    mBoxinessCut.setPeaking(fs, tuning::kBoxinessFcHz, -1.0f, 1.2f); // TUNING: Boxiness reduction
+    const bool clarityOnStatic = btClarity.load(std::memory_order_relaxed);
+    mBoxinessCut.setPeaking(fs, tuning::kBoxinessFcHz, clarityOnStatic ? -2.8f : -1.0f, 1.2f); // TUNING: Boxiness reduction
+    if (clarityOnStatic && !adaptiveDspEnabled.load(std::memory_order_relaxed)) {
+        mMudCut.setPeaking(fs, tuning::kMudCutFcHz, -2.2f, 1.0f);
+    }
 
     // FIX: Virtual Bass Chain
     bassExtractLpf.setLowPass(fs, tuning::kBassExtractLpfHz, 0.707f);
@@ -1012,9 +1016,17 @@ void DspEngine::process(float* buffer, int numSamples) {
     }
 
     const bool adsp = adaptiveDspEnabled.load(std::memory_order_relaxed);
+    const bool clarityOn = btClarity.load(std::memory_order_relaxed);
     // [FIX-7] Tetap update selama crossfade berjalan, supaya koefisien
     // adaptif tidak "dingin" ketika DSP dinyalakan lagi.
-    if (adsp || curAdspWet > 0.001f) updateAdaptiveCoefficients(dt);
+    if (adsp || curAdspWet > 0.001f) {
+        updateAdaptiveCoefficients(dt);
+    } else if (btClarityDirty.load(std::memory_order_acquire)) {
+        const float fs = static_cast<float>(sampleRate);
+        mBoxinessCut.setPeaking(fs, tuning::kBoxinessFcHz, clarityOn ? -2.8f : -1.0f, 1.2f);
+        mMudCut.setPeaking(fs, tuning::kMudCutFcHz, clarityOn ? -2.2f : 0.0f, 1.0f);
+        btClarityDirty.store(false, std::memory_order_release);
+    }
 
     const bool peqRequest = peqDirty.load(std::memory_order_relaxed);
     if (peqRequest || curPeqWet > 0.001f || targetPeqWet > 0.001f) {
@@ -1122,7 +1134,16 @@ void DspEngine::process(float* buffer, int numSamples) {
             }
             if (!std::isfinite(fl)) fl = 0.0f;
             if (!std::isfinite(fr)) fr = 0.0f;
-        } else if (pCrossfeed > 0.001f) {
+        } else {
+            if (clarityOn) {
+                const float m = (fl + fr) * 0.5f;
+                float mClean = mMudCut.process(m);
+                mClean = mBoxinessCut.process(mClean);
+                const float delta = mClean - m;
+                fl += delta;
+                fr += delta;
+            }
+            if (pCrossfeed > 0.001f) {
             if (fabsf(pWidth - 1.0f) > 0.001f) {
                 const float mid = 0.5f * (fl + fr);
                 const float side = 0.5f * (fl - fr) * pWidth;
@@ -1150,6 +1171,7 @@ void DspEngine::process(float* buffer, int numSamples) {
             fr = (fr - spatialFeedR) + spatialFeedL;
             if (!std::isfinite(fl)) fl = 0.0f;
             if (!std::isfinite(fr)) fr = 0.0f;
+            }
         }
 
         // 2. Terapkan PEQ Koreksi Headphone Terakhir (Paling Dekat Dengan Telinga/Output)
@@ -1211,6 +1233,10 @@ void DspEngine::process(float* buffer, int numSamples) {
 
         float targetMudCut = ((bassRatio > 0.40f) ? -2.0f : -1.2f) * warmDiv;
         float targetLowMidGapCut = ((bassRatio > 0.40f) ? -1.5f : -0.8f) * warmDiv;
+        if (clarityOn) {
+            targetMudCut = fmaxf(-4.5f, fminf(targetMudCut * 1.8f, -2.2f));
+            targetLowMidGapCut = fmaxf(-3.2f, fminf(targetLowMidGapCut * 1.4f, -1.5f));
+        }
         float targetWarmBoost = (pWarm_local > 1.0f) ? (pWarm_local - 1.0f) * 4.0f : (pWarm_local - 1.0f) * 3.0f;
         float targetVocalBoost = ((midRatio > 0.35f) ? 2.2f : 1.6f) * pVocal;
         float targetConsonant = ((highRatio < 0.20f) ? 1.0f : 0.4f) * pVocal;
@@ -1387,7 +1413,7 @@ DspTelemetryData DspEngine::getTelemetry() {
     } while (s1 != s2 || (s1 & 1));
 
     snap.totalFramesProcessed = frameCounter.load(std::memory_order_relaxed);
-    snap.nativeInitialized = true;
+    snap.nativeInitialized = (sampleRate >= 8000);
     return snap;
 }
 
