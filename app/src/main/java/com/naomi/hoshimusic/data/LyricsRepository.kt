@@ -80,15 +80,17 @@ class LyricsRepository(private val context: Context) {
         val sidecarName = song.displayName.substringBeforeLast('.') + ".lrc"
         val sidecarData = findSidecarData(song, sidecarName)
         val sidecarModified = sidecarData?.second ?: 0L
-        val cacheKey = "${song.stableId}_${priority.name}_${romanize}_${useTranslation}_m${sidecarModified}_tr${translationVersion}_v${HoshiRomanizer.VERSION}_p${LrcParser.VERSION}"
+        val audioModifiedMs = resolveAudioModified(song)
+        val cacheKey = "${song.stableId}_${priority.name}_${romanize}_${useTranslation}_m${sidecarModified}_a${audioModifiedMs}_tr${translationVersion}_v${HoshiRomanizer.VERSION}_p${LrcParser.VERSION}"
 
-        // Check memory cache after resolving sidecarModified so edited sidecars invalidate cache
+        // Check memory cache after resolving sidecar & audio file timestamps so edited metadata invalidates cache
         memoryCache.get(cacheKey)?.let { return@withContext it }
 
         // [V16]: Refactor to allow override merge even on cache hits
         val cached = lyricsDao.getLyrics(cacheKey)
-        
-        var result: LyricsResult? = if (cached != null && cached.lastUpdatedMs >= song.dateAddedMs) {
+        val latestSourceMs = maxOf(song.dateAddedMs, audioModifiedMs, sidecarModified * 1_000L)
+
+        var result: LyricsResult? = if (cached != null && cached.lastUpdatedMs >= latestSourceMs) {
             LyricsResult(
                 lines = jsonToLines(cached.linesJson),
                 plainText = cached.plainText,
@@ -425,33 +427,46 @@ class LyricsRepository(private val context: Context) {
         return song.absolutePath?.let(::File)?.parentFile?.resolve(sidecarName)?.let(LrcLoader::loadRaw)
     }
 
-    private fun loadDeepMetadata(song: Song): LyricsResult? {
-        // Fast-path: use embedded lyrics already cached on Song entity without re-opening file tags
+    private suspend fun loadDeepMetadata(song: Song): LyricsResult? {
+        val tag = TagMetadataReader.read(context, song.contentUri)
+        if (tag != null) {
+            // 1. Priority: Official Synchronized SYLT binary frame
+            if (tag.syltBytes != null && tag.syltTimestampFormat != null) {
+                val syltLines = com.naomi.hoshimusic.data.metadata.SyltParser.parse(
+                    tag.syltBytes,
+                    tag.syltTimestampFormat,
+                    song.sampleRate
+                )
+                if (syltLines.isNotEmpty()) {
+                    val plain = tag.lyrics ?: syltLines.joinToString("\n") { it.text }
+                    if (plain != song.embeddedLyrics) {
+                        runCatching { db.musicDao().updateEmbeddedLyrics(song.stableId, plain) }
+                    }
+                    return LyricsResult(
+                        lines = syltLines,
+                        plainText = plain,
+                        sourceName = "Embedded (SYLT)"
+                    )
+                }
+            }
+
+            // 2. Fallback: Merged TagEngine lyrics (USLT, LYRICS, SYNCEDLYRICS, etc.)
+            if (!tag.lyrics.isNullOrBlank()) {
+                if (tag.lyrics != song.embeddedLyrics) {
+                    runCatching { db.musicDao().updateEmbeddedLyrics(song.stableId, tag.lyrics) }
+                }
+                return parseEmbeddedLyricsText(tag.lyrics, song.detectedLanguage)
+            }
+
+            if (!song.embeddedLyrics.isNullOrBlank()) {
+                runCatching { db.musicDao().updateEmbeddedLyrics(song.stableId, null) }
+            }
+            return null
+        }
+
+        // Fallback only if file tags could not be read from disk
         if (!song.embeddedLyrics.isNullOrBlank()) {
             return parseEmbeddedLyricsText(song.embeddedLyrics, song.detectedLanguage)
-        }
-
-        val tag = TagMetadataReader.read(context, song.contentUri) ?: return null
-
-        // 1. Priority: Official Synchronized SYLT binary frame
-        if (tag.syltBytes != null && tag.syltTimestampFormat != null) {
-            val syltLines = com.naomi.hoshimusic.data.metadata.SyltParser.parse(
-                tag.syltBytes,
-                tag.syltTimestampFormat,
-                song.sampleRate
-            )
-            if (syltLines.isNotEmpty()) {
-                return LyricsResult(
-                    lines = syltLines,
-                    plainText = tag.lyrics ?: syltLines.joinToString("\n") { it.text },
-                    sourceName = "Embedded (SYLT)"
-                )
-            }
-        }
-
-        // 2. Fallback: Merged TagEngine lyrics (USLT, LYRICS, SYNCEDLYRICS, etc.)
-        if (!tag.lyrics.isNullOrBlank()) {
-            return parseEmbeddedLyricsText(tag.lyrics, song.detectedLanguage)
         }
 
         return null
@@ -489,6 +504,27 @@ class LyricsRepository(private val context: Context) {
             }
         }
         return null
+    }
+
+    private fun resolveAudioModified(song: Song): Long {
+        val mediaStoreModifiedMs = runCatching {
+            context.contentResolver.query(
+                song.contentUri,
+                arrayOf(MediaStore.Audio.Media.DATE_MODIFIED),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0).coerceAtLeast(0L) * 1_000L else 0L
+            } ?: 0L
+        }.getOrDefault(0L)
+
+        val fileModifiedMs = song.absolutePath
+            ?.takeIf { it.isNotBlank() }
+            ?.let { path -> runCatching { File(path).lastModified().coerceAtLeast(0L) }.getOrDefault(0L) }
+            ?: 0L
+
+        return maxOf(mediaStoreModifiedMs, fileModifiedMs)
     }
 
     private fun readText(uri: Uri): String? = runCatching<String?> {

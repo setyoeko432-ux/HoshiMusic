@@ -200,9 +200,8 @@ internal fun HoshiMusicApp(
                             fadeIn(tween(AppMotion.DURATION_FADE_LOW)) togetherWith
                                 fadeOut(tween(AppMotion.DURATION_FADE_LOW))
                         } else {
-                            (fadeIn(tween(durationMillis = 220, delayMillis = 90)) +
-                                scaleIn(initialScale = 0.92f, animationSpec = tween(durationMillis = 220, delayMillis = 90))) togetherWith
-                                fadeOut(tween(durationMillis = 90))
+                            fadeIn(tween(durationMillis = 200, easing = AppMotion.EASING)) togetherWith
+                                fadeOut(tween(durationMillis = 160, easing = AppMotion.EASING))
                         }
                     },
                     label = "playerTransition"
@@ -255,16 +254,10 @@ internal fun HoshiMusicApp(
                                 if (activePlaylistId != playlistId) {
                                     coroutineScope.launch { playlistDetailListState.scrollToItem(0) }
                                 }
-                                playlistReturnScreen = activeMainScreen
                                 activePlaylistId = playlistId
-                                activeMainScreen = MainScreen.Library
                             },
                             onClosePlaylist = {
                                 activePlaylistId = null
-                                playlistReturnScreen?.let { returnScreen ->
-                                    activeMainScreen = returnScreen
-                                    playlistReturnScreen = null
-                                }
                             },
                             songListState = songListState,
                             isMiniPlayerDismissed = isMiniPlayerDismissed,
@@ -473,10 +466,14 @@ private fun LibraryHome(
         }
     }
 
-    val isPlaylistDetailOpen = activeMainScreen == MainScreen.Library &&
-        activePlaylistId != null &&
-        libraryState.playlists.any { it.id == activePlaylistId }
-    val hideBars = activeMainScreen == MainScreen.TranslationWorkbench || isPlaylistDetailOpen
+    val activeDetailPlaylist = remember(activePlaylistId, libraryState.playlists) {
+        activePlaylistId?.let { id -> libraryState.playlists.find { it.id == id } }
+    }
+    var renderedDetailPlaylist by remember { mutableStateOf<LocalPlaylist?>(null) }
+    if (activeDetailPlaylist != null) {
+        renderedDetailPlaylist = activeDetailPlaylist
+    }
+    val hideBars = activeMainScreen == MainScreen.TranslationWorkbench
     val isMiniPlayerVisible = playbackState.mediaId != null && !isMiniPlayerDismissed
     val isLowDevice = LocalLowDeviceMode.current
 
@@ -608,7 +605,7 @@ private fun LibraryHome(
                             onResetPlaylistBackground = onResetPlaylistBackground,
                             onRemoveSongFromPlaylist = onRemoveSongFromPlaylist,
                             playbackMediaId = playbackState.mediaId,
-                            activePlaylistId = activePlaylistId,
+                            activePlaylistId = null,
                             onClosePlaylist = onClosePlaylist
                         )
                     }
@@ -665,6 +662,50 @@ private fun LibraryHome(
                             onBack = { onActiveMainScreenChange(MainScreen.Settings) }
                         )
                     }
+                }
+            }
+
+            BackHandler(enabled = activeDetailPlaylist != null) { onClosePlaylist() }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = activeDetailPlaylist != null,
+                enter = if (isLowDevice) {
+                    slideInHorizontally(tween(AppMotion.DURATION_SCREEN_LOW, easing = AppMotion.EASING)) { it / 8 }
+                } else {
+                    fadeIn(tween(AppMotion.DURATION_FADE)) +
+                        slideInHorizontally(tween(AppMotion.DURATION_SCREEN, easing = AppMotion.EASING)) { it / 6 } +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(AppMotion.DURATION_SCREEN, easing = AppMotion.EASING))
+                },
+                exit = if (isLowDevice) {
+                    slideOutHorizontally(tween(AppMotion.DURATION_SCREEN_LOW, easing = AppMotion.EASING)) { it / 8 }
+                } else {
+                    fadeOut(tween(AppMotion.DURATION_FADE)) +
+                        slideOutHorizontally(tween(AppMotion.DURATION_SCREEN, easing = AppMotion.EASING)) { it / 6 } +
+                        scaleOut(targetScale = 0.96f, animationSpec = tween(AppMotion.DURATION_SCREEN, easing = AppMotion.EASING))
+                }
+            ) {
+                renderedDetailPlaylist?.let { playlist ->
+                    PlaylistDetail(
+                        playlist = playlist,
+                        songs = libraryState.songs,
+                        favoriteIds = libraryState.favoriteIds,
+                        currentMediaId = playbackState.mediaId,
+                        listState = playlistDetailListState,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = this@AnimatedVisibility,
+                        onBack = onClosePlaylist,
+                        onPlaySongs = onPlaySongs,
+                        onToggleFavorite = onToggleFavorite,
+                        onAddToQueue = onAddToQueue,
+                        onAddSongs = { songIds -> onAddSongsToPlaylist(playlist.id, songIds) },
+                        onRename = { newName -> onRenamePlaylist(playlist.id, newName) },
+                        onChangeBackground = { onChangePlaylistBackground(playlist.id) },
+                        onResetBackground = if (!playlist.backgroundUri.isNullOrBlank()) {
+                            { onResetPlaylistBackground(playlist.id) }
+                        } else null,
+                        onExport = { onExportPlaylist(playlist) },
+                        onRemoveSong = { songId -> onRemoveSongFromPlaylist(playlist.id, songId) }
+                    )
                 }
             }
 

@@ -119,9 +119,15 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
         connect()
         prefCoordinator.setupObservers()
 
-        // [V17]: Warm up the Japanese dictionary in the background on startup
-        viewModelScope.launch(Dispatchers.Default) {
-            HoshiRomanizer.prepare()
+        // [V17]: Warm up the Japanese dictionary in the background on startup at low thread priority
+        viewModelScope.launch(Dispatchers.IO) {
+            val prevPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                HoshiRomanizer.prepare(appContext)
+            } finally {
+                runCatching { android.os.Process.setThreadPriority(prevPriority) }
+            }
         }
         
         viewModelScope.launch {
@@ -243,9 +249,7 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
         val activeId = mutableUiState.value.mediaId
         if (activeId != null && activeId in knownSongs) {
             syncState()
-            if (mutableUiState.value.lyrics.sourceName == null) {
-                loadCurrentEnhancements(activeId)
-            }
+            loadCurrentEnhancements(activeId)
         }
     }
 
@@ -350,6 +354,13 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
     private fun mediaIdTransition(item: MediaItem?) {
         playTrackingJob?.cancel()
         val mediaId = item?.mediaId ?: return
+        val meta = item.mediaMetadata
+        val hintText = listOfNotNull(meta.title?.toString(), meta.artist?.toString(), meta.albumTitle?.toString())
+            .joinToString(" ")
+        val hasJpHint = hintText.any { ch ->
+            ch.code in 0x3040..0x30FF || ch.code in 0x4E00..0x9FFF
+        }
+        HoshiRomanizer.onTrackChanged(hasJpHint)
         loadCurrentEnhancements(mediaId)
 
         playTrackingJob = viewModelScope.launch {
@@ -424,6 +435,11 @@ internal class PlaybackViewModel(application: Application) : AndroidViewModel(ap
                 loadCurrentEnhancements(mediaId)
             }
         }
+    }
+
+    fun refreshActiveEnhancements() {
+        val activeId = mutableUiState.value.mediaId ?: return
+        loadCurrentEnhancements(activeId)
     }
 
     private fun loadCurrentEnhancements(mediaId: String) {

@@ -93,6 +93,9 @@ interface MusicDao {
     @Query("UPDATE songs SET analysisStatus = :status WHERE mediaId = :mediaId")
     suspend fun updateAnalysisStatus(mediaId: String, status: String)
 
+    @Query("UPDATE songs SET embeddedLyrics = :embeddedLyrics WHERE mediaId = :mediaId")
+    suspend fun updateEmbeddedLyrics(mediaId: String, embeddedLyrics: String?)
+
     @Query("UPDATE songs SET playCount = playCount + 1, lastPlayedAtMs = :timestamp WHERE mediaId = :mediaId")
     suspend fun recordPlay(mediaId: String, timestamp: Long)
 

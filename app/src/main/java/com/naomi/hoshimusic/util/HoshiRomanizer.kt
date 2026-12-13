@@ -1,11 +1,19 @@
 package com.naomi.hoshimusic.util
 
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
+import android.content.Context
 import android.icu.text.Transliterator
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import com.atilika.kuromoji.ipadic.Token
 import com.atilika.kuromoji.ipadic.Tokenizer
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.io.SequenceInputStream
 import java.text.Normalizer
+import java.util.zip.GZIPInputStream
 
 /**
  * Hoshi Romanizer Engine (V5.5 - Heuristic Language Disambiguation & Fallback)
@@ -41,30 +49,155 @@ object HoshiRomanizer {
     // [1c] Lazy Hangul-Latin transliterator
     private val hangulLatinTransliterator by lazy { safeGetTransliterator("Hangul-Latin") }
 
-    // Kamus kuromoji tokenize itu mahal; muat juga user dictionary kustom bila tersedia.
-    private val kuromojiTokenizer by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        runCatching {
-            val stream = HoshiRomanizer::class.java.getResourceAsStream("/hoshi_userdict.csv")
-            if (stream != null) {
-                stream.use { Tokenizer.Builder().userDictionary(it).build() }
-            } else {
-                Tokenizer()
-            }
-        }
-            .onFailure { Log.w(TAG, "Kamus kuromoji gagal dimuat — romanisasi JA dinonaktifkan", it) }
-            .getOrNull()
+    // =========================================================================
+    // MoE (Mixture-of-Experts) Dictionary Router:
+    // - Expert 1 (15k pruned): Core, Music, Slang, Anime — selalu ringan
+    // - Expert 2 (60k pruned): Extended NEologd Delta — dimuat lazy saat !isKnown
+    // - Auto-Eviction via Grace Period + onTrimMemory (agresif <=4GB, Keep-Warm >4GB)
+    // =========================================================================
+    private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024L * 1024L * 1024L
+    private const val GRACE_TRACKS_LOW_RAM = 2
+    private const val GRACE_TRACKS_HIGH_RAM = 4
+
+    @Volatile private var isLowMemoryDevice: Boolean = false
+    @Volatile private var consecutiveNonJapaneseTracks: Int = 0
+    @Volatile private var expert1Tokenizer: Tokenizer? = null
+    @Volatile private var expert2Tokenizer: Tokenizer? = null
+
+    private val expert1Lock = Any()
+    private val expert2Lock = Any()
+
+    private fun openDictStream(resourcePath: String, gzipped: Boolean): InputStream? {
+        val raw = HoshiRomanizer::class.java.getResourceAsStream(resourcePath) ?: return null
+        val buffered = BufferedInputStream(raw, 64 * 1024)
+        return if (gzipped) GZIPInputStream(buffered, 64 * 1024) else buffered
     }
 
-    // [4a] Lock terpusat untuk tokenizer
-    private val tokenizerLock = Any()
+    private fun getExpert1Tokenizer(): Tokenizer? {
+        expert1Tokenizer?.let { return it }
+        return synchronized(expert1Lock) {
+            expert1Tokenizer?.let { return@synchronized it }
+            runCatching {
+                val stream = openDictStream("/hoshi_expert1_15k.csv.gz", gzipped = true)
+                    ?: openDictStream("/hoshi_userdict.csv.gz", gzipped = true)
+                    ?: openDictStream("/hoshi_userdict.csv", gzipped = false)
+                if (stream != null) {
+                    stream.use { Tokenizer.Builder().userDictionary(it).build() }
+                } else {
+                    Tokenizer()
+                }
+            }
+                .onFailure { Log.w(TAG, "Expert 1 (15k) gagal dimuat — romanisasi JA terbatas", it) }
+                .getOrNull()
+                ?.also { expert1Tokenizer = it }
+        }
+    }
+
+    private fun getExpert2Tokenizer(): Tokenizer? {
+        expert2Tokenizer?.let { return it }
+        return synchronized(expert2Lock) {
+            expert2Tokenizer?.let { return@synchronized it }
+            runCatching {
+                val s1 = openDictStream("/hoshi_expert1_15k.csv.gz", gzipped = true)
+                val s2 = openDictStream("/hoshi_expert2_60k.csv.gz", gzipped = true)
+                when {
+                    s1 != null && s2 != null -> {
+                        SequenceInputStream(s1, s2).use { combined ->
+                            Tokenizer.Builder().userDictionary(combined).build()
+                        }
+                    }
+                    s2 != null -> s2.use { Tokenizer.Builder().userDictionary(it).build() }
+                    else -> {
+                        s1?.close()
+                        getExpert1Tokenizer()
+                    }
+                }
+            }
+                .onFailure { Log.w(TAG, "Expert 2 (60k) gagal dimuat — fallback ke Expert 1", it) }
+                .getOrNull()
+                ?.also { expert2Tokenizer = it }
+        }
+    }
 
     /**
-     * [V17]: Warm up the heavy Japanese dictionary (Kuromoji) on a background thread.
-     * Prevents the initial lag when playing the first Japanese song.
+     * Early-Exit / Cascading Router per baris lirik:
+     * 1) Jalankan Expert 1 (15k).
+     * 2) Jika semua token kanji/iterasi dikenal -> Early-Exit.
+     * 3) Jika ada token asing (!isKnown) -> lempar satu baris utuh ke Expert 2 (60k).
      */
-    fun prepare() {
-        // Trigger the lazy initializer for the tokenizer
-        val init = kuromojiTokenizer
+    private fun tokenizeWithMoe(text: String): List<Token> {
+        consecutiveNonJapaneseTracks = 0
+        val t1 = getExpert1Tokenizer() ?: return emptyList()
+        val tokens1 = t1.tokenize(text)
+        val needsExpert2 = tokens1.any { !it.isKnown && containsKanjiOrIter(it.surface) }
+        if (!needsExpert2) return tokens1
+        val t2 = getExpert2Tokenizer() ?: return tokens1
+        return t2.tokenize(text)
+    }
+
+    private val rawFuriganaCache = object : LinkedHashMap<String, List<ReadingToken>>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ReadingToken>>): Boolean = size > 512
+    }
+    private val furiganaCache = java.util.Collections.synchronizedMap(rawFuriganaCache)
+
+    fun configureDeviceTier(context: Context) {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        isLowMemoryDevice = am.isLowRamDevice || memInfo.totalMem <= LOW_RAM_THRESHOLD_BYTES
+    }
+
+    /**
+     * [V17 / MoE]: Konfigurasi tier RAM pada startup.
+     * Di perangkat <= 4 GB, kamus ditunda (true lazy) hingga lagu Jepang benar-benar diputar.
+     * Di perangkat > 4 GB, hanya Expert 1 (15k) yang dihangatkan; Expert 2 (60k) tetap lazy.
+     */
+    fun prepare(context: Context? = null) {
+        if (context != null) configureDeviceTier(context)
+        if (!isLowMemoryDevice) {
+            getExpert1Tokenizer()
+        }
+    }
+
+    fun onTrackChanged(hasJapaneseHint: Boolean) {
+        if (hasJapaneseHint) {
+            consecutiveNonJapaneseTracks = 0
+            return
+        }
+        consecutiveNonJapaneseTracks++
+        val threshold = if (isLowMemoryDevice) GRACE_TRACKS_LOW_RAM else GRACE_TRACKS_HIGH_RAM
+        if (consecutiveNonJapaneseTracks >= threshold) {
+            evictExpert2()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun onTrimMemory(level: Int) {
+        if (isLowMemoryDevice) {
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                evictExpert2()
+            }
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+                furiganaCache.clear()
+                resultCache.clear()
+            }
+        } else {
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+            ) {
+                evictExpert2()
+            }
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+                furiganaCache.clear()
+                resultCache.clear()
+            }
+        }
+    }
+
+    fun evictExpert2() {
+        synchronized(expert2Lock) {
+            expert2Tokenizer = null
+        }
     }
 
     private fun safeGetTransliterator(id: String): Transliterator? {
@@ -358,13 +491,36 @@ object HoshiRomanizer {
         return RomanizationResult(text, final, effective).also { resultCache[cacheKey] = it }
     }
 
+    private fun containsKanjiOrIter(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            i += Character.charCount(cp)
+            if (cp == '々'.code || cp == 'ゝ'.code || cp == 'ゞ'.code || cp == 'ヽ'.code || cp == 'ヾ'.code) return true
+            val block = Character.UnicodeBlock.of(cp)
+            if (block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
+                block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
+                block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B ||
+                block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_C ||
+                block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_D ||
+                block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
+            ) return true
+        }
+        return false
+    }
+
     private fun romanizeJapanese(text: String): String? = runCatching {
-        val tokenizer = kuromojiTokenizer ?: return@runCatching null
+        // Jalur cepat Kana-only: lewati Kuromoji Viterbi jika tidak ada Kanji atau iteration mark
+        if (!containsKanjiOrIter(text)) {
+            val quick = katakanaToRomaji(katakanaOf(text)).takeIf { it.isNotBlank() }
+            if (quick != null) return@runCatching quick
+        }
+
+        val tokens = tokenizeWithMoe(text)
+        if (tokens.isEmpty()) return@runCatching null
 
         val katakana = buildString {
             var lastReading: String? = null
-            // [4a] Lock hanya pada bagian tokenize yang kritis
-            val tokens = synchronized(tokenizerLock) { tokenizer.tokenize(text) }
             tokens.forEach { token ->
                 var reading = token.pronunciation?.takeIf { it.isNotBlank() && it != "*" }
                     ?: token.reading?.takeIf { it.isNotBlank() && it != "*" }
@@ -427,13 +583,12 @@ object HoshiRomanizer {
 
     fun furiganaTokens(text: String): List<ReadingToken> {
         if (text.isBlank()) return emptyList()
-        val tokenizer = kuromojiTokenizer
-            ?: return listOf(ReadingToken(normalizeFullWidth(text), null, null))
+        val normalized = normalizeFullWidth(text)
+        furiganaCache[normalized]?.let { return it }
         return runCatching {
-            val normalized = normalizeFullWidth(text)
             var lastReading: String? = null
-            // [4a] Lock untuk keamanan concurrent access (Audit A2)
-            val tokens = synchronized(tokenizerLock) { tokenizer.tokenize(normalized) }
+            val tokens = tokenizeWithMoe(normalized)
+            if (tokens.isEmpty()) return@runCatching listOf(ReadingToken(normalized, null, null))
             val resolvedReadings = tokens.map { token ->
                 var reading = token.pronunciation?.takeIf { it.isNotBlank() && it != "*" }
                     ?: token.reading?.takeIf { it.isNotBlank() && it != "*" }
@@ -474,7 +629,7 @@ object HoshiRomanizer {
                 mergedTokens.add(ReadingToken(surface, reading, romaji))
                 idx++
             }
-            mergedTokens
+            mergedTokens.also { furiganaCache[normalized] = it }
         }.getOrDefault(emptyList())
     }
 

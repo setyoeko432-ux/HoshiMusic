@@ -215,6 +215,8 @@ private:
     // jelas. Nilai ini merambat menuju 1.0 saat aktif dan 0.0 saat mati,
     // sehingga transisi mulus seperti curPeqWet.
     float curAdspWet = 0.0f;
+    float curAmbienceWet = 0.0f;
+    bool erNeedsClear = false;
 
     std::atomic<bool> btClarity{false};
     std::atomic<bool> ambience{false};
@@ -327,5 +329,6 @@ private:
     float dbgShelfM0 = 0.0f;
     float dbgShelfM1 = 0.0f;
     float dbgShelfG = 0.0f;
+    void processAmbience(float& l, float& r, float wet);
 };
 }

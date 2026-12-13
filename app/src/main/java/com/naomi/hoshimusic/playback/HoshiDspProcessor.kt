@@ -636,14 +636,22 @@ class HoshiDspProcessor : BaseAudioProcessor() {
     private fun applySpatialScaling(
         base: FloatArray,
         spatialEnabled: Boolean,
-        spatialPreset: Int
+        spatialPreset: Int,
+        ambienceEnabled: Boolean
     ): FloatArray {
         val effective = base.copyOf()
         if (spatialEnabled) {
-            val widthAdj = when (spatialPreset) {
+            val rawWidthAdj = when (spatialPreset) {
                 1 -> 1.40f
                 2 -> 0.60f
                 else -> 1.00f
+            }
+            // DspParamResolver already scales IDX_WIDTH by 1.25f when ambience is enabled;
+            // avoid double-boosting width when Wide Stage 3D is combined with Ambience.
+            val widthAdj = if (ambienceEnabled && rawWidthAdj > 1.0f) {
+                (rawWidthAdj / 1.25f).coerceAtLeast(1.0f)
+            } else {
+                rawWidthAdj
             }
             val crossfeedAdj = when (spatialPreset) {
                 1 -> 0.30f
@@ -663,7 +671,8 @@ class HoshiDspProcessor : BaseAudioProcessor() {
         return applySpatialScaling(
             base = base,
             spatialEnabled = desiredConfig.spatialAudioEnabled,
-            spatialPreset = desiredConfig.spatialAudioPreset
+            spatialPreset = desiredConfig.spatialAudioPreset,
+            ambienceEnabled = desiredConfig.ambience
         )
     }
 
@@ -759,10 +768,13 @@ class HoshiDspProcessor : BaseAudioProcessor() {
     }
 
     fun setAmbience(enabled: Boolean) {
-        synchronized(desiredConfig) {
+        val effectiveParams = synchronized(desiredConfig) {
+            if (desiredConfig.ambience == enabled) return
             desiredConfig.ambience = enabled
             updateDspUserEnabledLocked()
+            if (desiredConfig.spatialAudioEnabled) buildEffectiveParamsLocked() else null
         }
+        effectiveParams?.let { engine.setParams(it) }
         engine.setAmbience(enabled)
     }
 

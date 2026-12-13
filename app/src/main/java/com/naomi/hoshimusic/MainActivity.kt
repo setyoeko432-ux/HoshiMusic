@@ -28,6 +28,7 @@ import com.naomi.hoshimusic.data.LocalPlaylist
 import com.naomi.hoshimusic.ui.HoshiMusicApp
 import com.naomi.hoshimusic.ui.LibraryViewModel
 import com.naomi.hoshimusic.ui.PlaybackViewModel
+import com.naomi.hoshimusic.util.HoshiRomanizer
 import com.naomi.hoshimusic.ui.theme.HoshiMusicTheme
 import com.naomi.hoshimusic.playback.route.BtClarityBridge
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -137,7 +138,10 @@ class MainActivity : ComponentActivity() {
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) hasAudioPermission = hasAudioPermission()
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            hasAudioPermission = hasAudioPermission()
+                            playbackViewModel.refreshActiveEnhancements()
+                        }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -255,6 +259,11 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
         return ContextCompat.checkSelfPermission(this, storagePermission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        HoshiRomanizer.onTrimMemory(level)
     }
 
     private fun hasBluetoothConnectPermission(): Boolean {

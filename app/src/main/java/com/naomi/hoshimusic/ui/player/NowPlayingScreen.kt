@@ -87,6 +87,17 @@ internal fun NowPlayingScreen(
     BackHandler(enabled = isLyricsMode) { isLyricsMode = false }
     BackHandler(enabled = !isLyricsMode) { onBack() }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshActiveEnhancements()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val positionState = viewModel.positionMsFlow.collectAsStateWithLifecycle()
 
     var activeSheet by rememberSaveable { mutableStateOf<PlayerSheet?>(null) }
@@ -108,8 +119,14 @@ internal fun NowPlayingScreen(
     val dismissThresholdPx = remember(density) { with(density) { 72.dp.toPx() } }
 
     var dragDownY by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(animatedVisibilityScope.transition.currentState) {
-        if (animatedVisibilityScope.transition.currentState == EnterExitState.Visible) {
+    LaunchedEffect(
+        animatedVisibilityScope.transition.currentState,
+        animatedVisibilityScope.transition.targetState
+    ) {
+        if (
+            animatedVisibilityScope.transition.currentState == EnterExitState.Visible ||
+            animatedVisibilityScope.transition.targetState == EnterExitState.Visible
+        ) {
             dragDownY = 0f
         }
     }

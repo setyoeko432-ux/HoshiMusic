@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +58,7 @@ import com.naomi.hoshimusic.ui.rememberSmoothPosition
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -80,8 +82,14 @@ internal fun FastBlurMiniPlayer(
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(animatedVisibilityScope.transition.currentState) {
-        if (animatedVisibilityScope.transition.currentState == EnterExitState.Visible) {
+    LaunchedEffect(
+        animatedVisibilityScope.transition.currentState,
+        animatedVisibilityScope.transition.targetState
+    ) {
+        if (
+            animatedVisibilityScope.transition.currentState == EnterExitState.Visible ||
+            animatedVisibilityScope.transition.targetState == EnterExitState.Visible
+        ) {
             dragX = 0f
             dragY = 0f
         }
@@ -154,12 +162,16 @@ internal fun FastBlurMiniPlayer(
         modifier = Modifier
             .fillMaxWidth()
             .then(animatedMinHeightModifier)
+            .offset {
+                IntOffset(
+                    animatedX.roundToInt(),
+                    animatedY.coerceAtMost(0f).roundToInt()
+                )
+            }
             .then(containerSharedBoundsModifier)
             .graphicsLayer {
                 val currentX = animatedX
                 val currentY = animatedY.coerceAtMost(0f)
-                translationX = currentX
-                translationY = currentY
 
                 val pullProgress = (abs(currentY) / (openThreshold * 1.5f)).coerceIn(0f, 1f)
                 scaleX = 1f + (pullProgress * 0.04f)
@@ -227,6 +239,8 @@ internal fun FastBlurMiniPlayer(
                             if (lockedAxis == 2 && dragY < -currentOpenThreshold) {
                                 currentHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 currentOnOpenPlayer()
+                                dragX = 0f
+                                dragY = 0f
                             } else if (lockedAxis == 1 && abs(dragX) > currentDismissThreshold) {
                                 currentHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 currentOnDismiss()

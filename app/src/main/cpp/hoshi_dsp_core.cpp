@@ -312,8 +312,9 @@ void DspEngine::init(int fs) {
     // Alokasi buffer early-reflection FDN (~130 ms, S2), zero-filled; realokasi hanya jika fs berubah
     const int capacity = nextPowerOfTwo(static_cast<int>(fs * 0.13f));
     if (capacity > 0 && capacity != erCapacity) {
-        if (erBufL) free(erBufL);
-        if (erBufR) free(erBufR);
+        erCapacity = 0;
+        if (erBufL) { free(erBufL); erBufL = nullptr; }
+        if (erBufR) { free(erBufR); erBufR = nullptr; }
 
         // ARM NEON requires 16-byte alignment for vld1q_f32
         if (posix_memalign(reinterpret_cast<void**>(&erBufL), 16, capacity * sizeof(float)) != 0) erBufL = nullptr;
@@ -876,40 +877,8 @@ void DspEngine::processFrame(
     l = m + s;
     r = m - s;
 
-    if (ambience.load(std::memory_order_relaxed) && erCapacity > 0 && erBufL != nullptr && erBufR != nullptr) {
-        const float inMono = (l + r) * 0.5f;
-        const int cap = erCapacity;
-        const int mask = cap - 1;
-        const int o1 = erIdx - static_cast<int>(sampleRate * 0.013f);
-        const int o2 = erIdx - static_cast<int>(sampleRate * 0.029f);
-        const int o3 = erIdx - static_cast<int>(sampleRate * 0.047f);
-        const int o4 = erIdx - static_cast<int>(sampleRate * 0.071f);
-        const int jr = (cap / 13) | 1;
-        float erL = erBufL[o1 & mask] * 1.0f + erBufL[o3 & mask] * 0.65f;
-        float erR = erBufR[(o2 - jr) & mask] * 0.8f + erBufR[(o4 - 2 * jr) & mask] * 0.5f;
-
-        const int o5 = erIdx - static_cast<int>(sampleRate * 0.095f);
-        const int o6 = erIdx - static_cast<int>(sampleRate * 0.118f);
-        erL += erBufL[o5 & mask] * 0.30f;
-        erR += erBufR[o6 & mask] * 0.26f;
-
-        float nextL = inMono + 0.32f * (erL + erR) * 0.5f;
-        float nextR = -inMono + 0.32f * (erL + erR) * 0.5f;
-
-        // Prevent noise spikes from propagating through the delay line
-        if (!std::isfinite(nextL)) nextL = 0.0f;
-        if (!std::isfinite(nextR)) nextR = 0.0f;
-
-        erBufL[erIdx] = nextL;
-        erBufR[erIdx] = nextR;
-        erIdx = (erIdx + 1) & mask;
-
-        erL = erHpfL.process(erL);
-        erR = erHpfR.process(erR);
-
-        const float erMix = 0.115f;
-        l += erL * erMix + erR * erMix * 0.75f;
-        r += erR * erMix + erL * erMix * 0.75f;
+    if ((ambience.load(std::memory_order_relaxed) || curAmbienceWet > 0.001f) && erCapacity > 0) {
+        processAmbience(l, r, curAmbienceWet);
     }
 
     const float exGate = 0.35f + 0.65f * fminf(1.0f, deltaM * 55.0f);
@@ -1092,6 +1061,8 @@ void DspEngine::process(float* buffer, int numSamples) {
     // Sebelumnya sakelar on/off memutus jalur keras dan terdengar klik.
     // curAdspWet merambat per-sample sehingga transisi mulus.
     const float adspTarget = adsp ? 1.0f : 0.0f;
+    const bool ambienceOn = ambience.load(std::memory_order_relaxed);
+    const float ambienceTarget = ambienceOn ? 1.0f : 0.0f;
     const float adspAlpha = 1.0f - expf(-(1.0f / static_cast<float>(sampleRate)) / 0.020f);
 
     for (int i = 0; i < numSamples; ++i) {
@@ -1117,6 +1088,19 @@ void DspEngine::process(float* buffer, int numSamples) {
         const float dryR = fr;
 
         curAdspWet += (adspTarget - curAdspWet) * adspAlpha;
+        curAmbienceWet += (ambienceTarget - curAmbienceWet) * adspAlpha;
+        if (curAmbienceWet > 0.001f) {
+            erNeedsClear = true;
+        } else if (!ambienceOn && erNeedsClear) {
+            if (erBufL != nullptr && erBufR != nullptr && erCapacity > 0) {
+                std::memset(erBufL, 0, sizeof(float) * erCapacity);
+                std::memset(erBufR, 0, sizeof(float) * erCapacity);
+            }
+            erHpfL.reset();
+            erHpfR.reset();
+            erIdx = 0;
+            erNeedsClear = false;
+        }
 
         // 1. Terapkan Rantai Adaptive Mastering (Wet)
         //
@@ -1142,6 +1126,9 @@ void DspEngine::process(float* buffer, int numSamples) {
                 const float delta = mClean - m;
                 fl += delta;
                 fr += delta;
+            }
+            if ((ambienceOn || curAmbienceWet > 0.001f) && erCapacity > 0) {
+                processAmbience(fl, fr, curAmbienceWet);
             }
             if (pCrossfeed > 0.001f) {
             if (fabsf(pWidth - 1.0f) > 0.001f) {
@@ -1390,6 +1377,43 @@ void DspEngine::flush() {
         std::memset(erBufR, 0, sizeof(float) * erCapacity);
     }
     erIdx = 0;
+    curAmbienceWet = 0.0f;
+    erNeedsClear = false;
+}
+
+void DspEngine::processAmbience(float& l, float& r, float wet) {
+    if (erCapacity <= 0 || erBufL == nullptr || erBufR == nullptr || wet <= 0.0005f) return;
+
+    const int cap = erCapacity;
+    const int mask = cap - 1;
+    const int o1 = erIdx - static_cast<int>(sampleRate * 0.013f);
+    const int o2 = erIdx - static_cast<int>(sampleRate * 0.029f);
+    const int o3 = erIdx - static_cast<int>(sampleRate * 0.047f);
+    const int o4 = erIdx - static_cast<int>(sampleRate * 0.071f);
+    const int o5 = erIdx - static_cast<int>(sampleRate * 0.095f);
+    const int o6 = erIdx - static_cast<int>(sampleRate * 0.118f);
+    const int jr = (cap / 13) | 1;
+
+    float erL = erBufL[o1 & mask] * 1.0f + erBufL[o3 & mask] * 0.65f + erBufL[o5 & mask] * 0.30f;
+    float erR = erBufR[(o2 - jr) & mask] * 0.8f + erBufR[(o4 - 2 * jr) & mask] * 0.5f + erBufR[o6 & mask] * 0.26f;
+
+    // HPF 250 Hz inside the feedback loop so low-end mud does not recirculate
+    erL = erHpfL.process(erL);
+    erR = erHpfR.process(erR);
+
+    float nextL = l + 0.32f * (erL * 0.65f + erR * 0.35f);
+    float nextR = r + 0.32f * (erR * 0.65f - erL * 0.35f);
+
+    if (!std::isfinite(nextL)) nextL = 0.0f;
+    if (!std::isfinite(nextR)) nextR = 0.0f;
+
+    erBufL[erIdx] = nextL;
+    erBufR[erIdx] = nextR;
+    erIdx = (erIdx + 1) & mask;
+
+    const float erMix = 0.115f * wet;
+    l += erL * erMix + erR * erMix * 0.75f;
+    r += erR * erMix + erL * erMix * 0.75f;
 }
 
 void DspEngine::reset() {
